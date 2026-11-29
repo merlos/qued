@@ -631,14 +631,23 @@ impl App {
     }
 
     fn editor_key(&mut self, key: KeyEvent) {
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT)
-            || self.document.anchor.is_some() && self.config.keybindings == "emacs";
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT) || self.document.anchor.is_some();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(action) = self.bindings.editor.get(&key_name(key)).cloned() {
             if matches!(
                 action.as_str(),
-                "delete" | "backspace" | "kill_line" | "cut" | "paste" | "undo" | "redo"
-            ) {
+                "delete"
+                    | "backspace"
+                    | "kill_line"
+                    | "cut"
+                    | "paste"
+                    | "undo"
+                    | "redo"
+                    | "bold"
+                    | "italic"
+                    | "italic_or_kill_line"
+            ) || action == "bold_or_left" && self.document.selection().is_some()
+            {
                 self.discard_proposal_for_manual_edit();
             }
             self.editor_action(&action, shift);
@@ -650,8 +659,8 @@ impl App {
             KeyCode::Right if ctrl => self.document.word_right(shift),
             KeyCode::Left => self.document.left(shift),
             KeyCode::Right => self.document.right(shift),
-            KeyCode::Up => self.document.vertical(-1, shift),
-            KeyCode::Down => self.document.vertical(1, shift),
+            KeyCode::Up => self.editor_vertical(false, shift),
+            KeyCode::Down => self.editor_vertical(true, shift),
             KeyCode::PageUp => self.document.vertical(-10, shift),
             KeyCode::PageDown => self.document.vertical(10, shift),
             KeyCode::Home => {
@@ -701,8 +710,8 @@ impl App {
         match action {
             "left" => self.document.left(selecting),
             "right" => self.document.right(selecting),
-            "up" => self.document.vertical(-1, selecting),
-            "down" => self.document.vertical(1, selecting),
+            "up" => self.editor_vertical(false, selecting),
+            "down" => self.editor_vertical(true, selecting),
             "home" => self.document.move_to(
                 self.document.line_start(self.document.line_column().0),
                 selecting,
@@ -716,7 +725,23 @@ impl App {
             }
             "delete" => self.document.delete(),
             "backspace" => self.document.backspace(),
-            "kill_line" => self.document.kill_line(),
+            "kill_line" => self.document.kill_editor_line(),
+            "bold" => self.document.wrap_selection("**"),
+            "italic" => self.document.wrap_selection("*"),
+            "bold_or_left" => {
+                if self.document.selection().is_some() {
+                    self.document.wrap_selection("**");
+                } else {
+                    self.document.left(selecting);
+                }
+            }
+            "italic_or_kill_line" => {
+                if self.document.selection().is_some() {
+                    self.document.wrap_selection("*");
+                } else {
+                    self.document.kill_editor_line();
+                }
+            }
             "mark" => self.document.anchor = Some(self.document.cursor),
             "select_all" => {
                 self.document.anchor = Some(0);
@@ -735,6 +760,14 @@ impl App {
             "undo" => self.document.undo(),
             "redo" => self.document.redo(),
             _ => {}
+        }
+    }
+
+    fn editor_vertical(&mut self, down: bool, selecting: bool) {
+        if selecting {
+            self.document.select_vertical(down);
+        } else {
+            self.document.vertical(if down { 1 } else { -1 }, false);
         }
     }
 
@@ -3261,6 +3294,7 @@ fn key_name(key: KeyEvent) -> String {
     }
     s.push_str(&match key.code {
         KeyCode::Char(' ') => "space".into(),
+        KeyCode::Null => "space".into(),
         KeyCode::Char(c) => c.to_lowercase().to_string(),
         KeyCode::Left => "left".into(),
         KeyCode::Right => "right".into(),
@@ -3278,6 +3312,67 @@ fn key_name(key: KeyEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_formatting_shortcuts_and_mark_work_in_both_profiles() {
+        for profile in ["vscode", "emacs"] {
+            for (key, expected) in [('b', "**界e\u{301}**"), ('k', "*界e\u{301}*")] {
+                let mut a = app();
+                a.config.keybindings = profile.into();
+                a.bindings = Bindings::load(profile).unwrap();
+                a.focus = Focus::Editor;
+                a.document.insert("界e\u{301}");
+                a.document.move_to(0, false);
+                a.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+                assert_eq!(a.document.anchor, Some(0));
+                a.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+                a.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+                assert_eq!(a.document.selected_text(), Some("界e\u{301}"));
+                a.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
+                assert_eq!(a.document.text, expected);
+                a.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+                assert_eq!(a.document.text, "界e\u{301}");
+            }
+        }
+    }
+
+    #[test]
+    fn editor_plain_arrows_extend_selection_to_line_boundaries() {
+        let mut a = app();
+        a.focus = Focus::Editor;
+        a.document.insert("first\nsecond\nlast");
+        a.document.move_to(2, false);
+        a.key(KeyEvent::new(KeyCode::Null, KeyModifiers::CONTROL));
+        a.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(a.document.selected_text(), Some("rst"));
+        a.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(a.document.selected_text(), Some("rst\nsecond"));
+        a.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(a.document.anchor.is_none());
+        a.document.move_to(2, false);
+        a.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(a.document.selected_text(), Some("fi"));
+        a.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(a.document.selected_text(), Some("rst"));
+    }
+
+    #[test]
+    fn editor_ctrl_k_kills_content_then_empty_line_but_prompt_keeps_newline() {
+        let mut a = app();
+        a.focus = Focus::Editor;
+        a.document.insert("one\ntwo");
+        a.document.move_to(0, false);
+        a.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(a.document.text, "\ntwo");
+        a.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(a.document.text, "two");
+        a.focus = Focus::Chat;
+        a.compose_insert("one\ntwo");
+        a.composer_cursor = 0;
+        a.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        a.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(a.composer, "\ntwo");
+    }
+
     #[test]
     fn inserting_question_summary_rebases_message_selection_drag_and_clears_hitboxes() {
         let mut app = App::new(None).unwrap();

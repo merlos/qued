@@ -5,8 +5,17 @@
 Start with `qued [file]`. Type in the editor. Tab switches editor/chat focus.
 Arrows move; Shift+arrows select. Ctrl+Left/Right moves by word. Home/End moves to
 line boundaries, Ctrl+Home/End to document boundaries, and PageUp/Down by ten lines.
-Ctrl+A/E moves to the beginning/end of the current line. Ctrl+K deletes from the
-cursor to the end of that line without deleting the newline; the deletion is undoable.
+Ctrl+Space starts a selection at the cursor; arrows then extend it until Escape
+clears it or an edit replaces it. While selecting (including Shift+arrow or mouse
+selections), Up/Down first extends to the current logical line's start/end, then
+to successive line boundaries, not soft-wrapped display rows.
+Ctrl+B wraps selected text in `**bold**`; Ctrl+K wraps it in `*italic*`.
+These source edits are undoable and are not automatically saved.
+Ctrl+A/E moves to the beginning/end of the current line. Without selected text,
+Ctrl+K deletes from the cursor to line end, preserving the newline. If the line
+is already empty, Ctrl+K removes it, including its newline (or the preceding
+newline for an empty final line). At the end of a nonempty line it does nothing.
+In the Emacs profile, Ctrl+B still moves left when no text is selected.
 Click to position the cursor, drag to select, and use the wheel to scroll.
 Long lines soft-wrap at word boundaries without changing the document. Words
 that fit stay together on the current or next visual line; only words wider than

@@ -310,13 +310,13 @@ impl Bindings {
         let mut b = Self::default();
         let defaults = if profile == "emacs" {
             vec![
-                ("ctrl+b", "left"),
+                ("ctrl+b", "bold_or_left"),
                 ("ctrl+f", "right"),
                 ("ctrl+p", "up"),
                 ("ctrl+n", "down"),
                 ("ctrl+a", "home"),
                 ("ctrl+e", "end"),
-                ("ctrl+k", "kill_line"),
+                ("ctrl+k", "italic_or_kill_line"),
                 ("ctrl+d", "delete"),
                 ("ctrl+h", "backspace"),
                 ("ctrl+space", "mark"),
@@ -329,7 +329,9 @@ impl Bindings {
             vec![
                 ("ctrl+a", "home"),
                 ("ctrl+e", "end"),
-                ("ctrl+k", "kill_line"),
+                ("ctrl+b", "bold"),
+                ("ctrl+k", "italic_or_kill_line"),
+                ("ctrl+space", "mark"),
                 ("ctrl+c", "copy"),
                 ("ctrl+x", "cut"),
                 ("ctrl+v", "paste"),
@@ -366,6 +368,10 @@ impl Bindings {
                         | "delete"
                         | "backspace"
                         | "kill_line"
+                        | "bold"
+                        | "italic"
+                        | "bold_or_left"
+                        | "italic_or_kill_line"
                         | "mark"
                         | "select_all"
                         | "cut"

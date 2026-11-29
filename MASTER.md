@@ -15,7 +15,7 @@ the stated subset exists, and **Planned** means not yet delivered.
 |---|---|---|
 | ED-001 | UTF-8 editing | Implemented: insert/delete/navigation/selection operate at grapheme boundaries. |
 | ED-002 | Undo/redo | Implemented: live auto-apply/save and review Undo are transactional undoable edits; mock acceptance and replace-all are single undoable transactions; ordinary editor undo/redo does not auto-save; bounded snapshot history. |
-| ED-003 | Familiar shortcuts | Partial: VS Code/Emacs-style subsets and YAML editor-action overrides; no Emacs chords. |
+| ED-003 | Familiar shortcuts | Partial: VS Code/Emacs-style subsets and YAML editor-action overrides; Ctrl+Space starts sticky arrow selection, selecting Up/Down extends to logical line boundaries; Ctrl+B wraps selected Markdown in bold (Emacs retains left without selection), Ctrl+K italicizes selection or deletes to line end/removes an already-empty editor line; formatting/deletion are undoable unsaved edits, prompt kill preserves newlines; no Emacs chords. |
 | ED-004 | Mouse | Implemented: editor click/drag/wheel; live review block selection and clickable per-block Keep/Undo labels; explorer click selection and wheel; Enter opens selected entry. |
 | ED-005 | Markdown/frontmatter | Partial: visible-source basic headings, emphasis, code, frontmatter colors; not a full parser. |
 | ED-006 | Clipboard | Partial: shared internal copy/cut/paste in editor and agent prompt, mouse selection/copy of read-only message source, and terminal bracketed paste; OS clipboard pending. |
