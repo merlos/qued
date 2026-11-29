@@ -130,6 +130,20 @@ class TerminalApp:
 
 
 class SmokeTests(unittest.TestCase):
+    def test_editor_mark_formatting_and_empty_line_kill(self):
+        with tempfile.TemporaryDirectory(prefix="qued-formatting-") as directory:
+            doc, app = self.launch(directory)
+            app.send("界e\u0301\rsecond\rlast".encode(), b"last")
+            # Legacy NUL Ctrl+Space marks at the cursor; plain Up selects to start.
+            app.send(b"\x01\x1b[C\x00\x1b[A\x02", b"**l**ast")
+            # Enhanced Ctrl+Space, then Down, selects to end of the logical line.
+            app.send(b"\x01\x1b[32;5u\x1b[B\x0b", b"***l**ast*")
+            # No selection: first kill content, then remove the empty final line.
+            app.send(b"\x01\x0b\x0b\x13", b"Saved")
+            app.send(b"\x11")
+            app.finish()
+            self.assertEqual(doc.read_text(), "界e\u0301\nsecond")
+
     def test_pristine_startup_focuses_planner_in_agent_mode(self):
         with tempfile.TemporaryDirectory(prefix="qued-pristine-") as directory:
             root = Path(directory)

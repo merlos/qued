@@ -58,12 +58,15 @@ entering the UI. `qued --help` shows CLI options.
 
 - On a pristine first launch, the agent panel is focused and Planner starts in
   Agent mode. Later launches restore your saved agent and mode selection.
-- Type in the editor; use arrows and Shift+arrows to move/select.
+- Type in the editor; use Shift+arrows or **Ctrl+Space** then arrows to select.
+  While selecting, Up/Down extends to logical line boundaries.
+  **Ctrl+B** bolds selected text; **Ctrl+K** italicizes it using Markdown markers.
 - **Tab** switches panes. **Ctrl+S** saves; **Ctrl+Q** exits safely.
 - In chat, **Enter** submits and **Ctrl+J** inserts a newline. Shift+Enter also
   works if your terminal reports it distinctly.
-- **Ctrl+A / Ctrl+E** move to line start/end and **Ctrl+K** deletes to line end
-  in both the editor and chat prompt, preserving the newline.
+- **Ctrl+A / Ctrl+E** move to line start/end. Without an editor selection,
+  **Ctrl+K** deletes to line end, or removes an already-empty line. In the chat
+  prompt, Ctrl+K deletes to line end but always preserves the newline.
 - Select prompt text with **Shift+arrows** or mouse dragging; **Ctrl+C/X/V** copies,
   cuts, and pastes with the default profile. Drag agent reply text to select and
   copy it; replies stay read-only. **Ctrl+Shift+A** selects the whole prompt or clicked message.

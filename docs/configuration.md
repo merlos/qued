@@ -117,16 +117,24 @@ chat-specific custom binding maps are not implemented.
 
 Available editor actions: `left`, `right`, `up`, `down`, `home`, `end`, `delete`,
 `backspace`, `kill_line`, `mark`, `select_all`, `cut`, `copy`, `paste`, `undo`,
-`redo`, `none`.
+`redo`, `bold`, `italic`, `bold_or_left`, `italic_or_kill_line`, `none`.
+`bold`/`italic` wrap selected Markdown source; without a selection they do nothing.
+The conditional actions format a selection, otherwise move left or kill the line.
+Editor `kill_line` deletes to line end and removes an already-empty line.
+`mark` starts selection; arrows extend it and Escape clears it. Selecting Up/Down
+uses logical line boundaries.
 Unknown actions reject the profile. `/keys` shows resolved bindings.
 
 ### Default profile subsets
 
-VS Code: Ctrl+A/E line start/end, Ctrl+K deletes from the cursor to line end,
+VS Code: Ctrl+A/E line start/end, Ctrl+Space starts selection, Ctrl+B bold,
+Ctrl+K italic with a selection or delete-to-end/remove-empty-line without one,
 Ctrl+C/X/V internal copy/cut/paste, Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo.
 
-Emacs: Ctrl+B/F character movement, Ctrl+P/N line movement, Ctrl+A/E line
-start/end, Ctrl+K delete to line end, Ctrl+D delete, Ctrl+H backspace, Ctrl+Space mark, Ctrl+W cut,
+Emacs: Ctrl+B bold with a selection or left without one; Ctrl+F moves right,
+Ctrl+P/N line movement, Ctrl+A/E line start/end, Ctrl+K italic with a selection
+or delete-to-end/remove-empty-line without one, Ctrl+D delete, Ctrl+H backspace,
+Ctrl+Space mark, Ctrl+W cut,
 Alt+W copy, Ctrl+Y paste, Ctrl+Z undo. Escape clears the mark. These are familiar
 editing subsets, not complete emulator/key-chord compatibility.
 

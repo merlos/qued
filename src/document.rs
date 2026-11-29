@@ -244,6 +244,51 @@ impl Document {
         }
     }
 
+    /// Editor kill: preserve a nonempty line's terminator, but remove an empty line.
+    /// Prompt/question fields intentionally keep the simpler `kill_line` behavior.
+    pub fn kill_editor_line(&mut self) {
+        let row = self.line_column().0;
+        if self.selection().is_some() || !self.line(row).is_empty() {
+            self.kill_line();
+            return;
+        }
+        let start = self.line_start(row);
+        let next_start = self.line_start(row + 1);
+        if next_start > start {
+            self.replace(start..next_start, "");
+        } else if start > 0 {
+            self.replace(previous(&self.text, start)..start, "");
+        }
+    }
+
+    /// Wrap selected Markdown source in one undoable edit.
+    pub fn wrap_selection(&mut self, marker: &str) {
+        if let Some(range) = self.selection() {
+            let replacement = format!("{marker}{}{marker}", &self.text[range.clone()]);
+            self.replace(range, &replacement);
+        }
+    }
+
+    /// Extend to this logical line's boundary, then subsequent line boundaries.
+    pub fn select_vertical(&mut self, down: bool) {
+        let row = self.line_column().0;
+        let start = self.line_start(row);
+        let end = start + self.line(row).len();
+        let target = if down {
+            if self.cursor < end {
+                end
+            } else {
+                let next_row = row + 1;
+                self.line_start(next_row) + self.line(next_row).len()
+            }
+        } else if self.cursor > start {
+            start
+        } else {
+            self.line_start(row.saturating_sub(1))
+        };
+        self.move_to(target, true);
+    }
+
     pub fn undo(&mut self) {
         if let Some(s) = self.undo.pop() {
             self.redo.push(self.snapshot());
@@ -634,6 +679,102 @@ mod tests {
         d.kill_line();
         assert_eq!(d.text, "one \nthree");
     }
+    #[test]
+    fn markdown_wrapping_is_unicode_safe_and_one_undoable_edit() {
+        for marker in ["*", "**"] {
+            let mut d = Document::default();
+            d.insert("a 界e\u{301}👩‍💻 z");
+            let original = d.text.clone();
+            let start = 2;
+            let end = original.len() - 2;
+            d.move_to(end, false);
+            d.move_to(start, true);
+            d.wrap_selection(marker);
+            assert_eq!(d.text, format!("a {marker}界e\u{301}👩‍💻{marker} z"));
+            assert!(d.anchor.is_none());
+            d.undo();
+            assert_eq!(d.text, original);
+            assert_eq!(d.selection(), Some(start..end));
+            d.redo();
+            assert_eq!(d.text, format!("a {marker}界e\u{301}👩‍💻{marker} z"));
+        }
+        let mut d = Document::default();
+        d.insert("plain");
+        let revision = d.revision;
+        d.wrap_selection("**");
+        assert_eq!(d.revision, revision);
+    }
+
+    #[test]
+    fn editor_kill_removes_empty_lines_without_damaging_crlf() {
+        for newline in ["\n", "\r\n"] {
+            for (original, row, expected) in [
+                (format!("{newline}two"), 0, "two".to_owned()),
+                (
+                    format!("one{newline}{newline}two"),
+                    1,
+                    format!("one{newline}two"),
+                ),
+                (format!("one{newline}"), 1, "one".to_owned()),
+            ] {
+                let mut d = Document {
+                    text: original.clone(),
+                    ..Document::default()
+                };
+                d.move_to(d.line_start(row), false);
+                d.kill_editor_line();
+                assert_eq!(d.text, expected);
+                d.undo();
+                assert_eq!(d.text, original);
+                d.redo();
+                assert_eq!(d.text, expected);
+            }
+            let mut d = Document {
+                text: format!("one{newline}two"),
+                ..Document::default()
+            };
+            d.move_to(0, false);
+            d.kill_editor_line();
+            assert_eq!(d.text, format!("{newline}two"));
+            d.kill_editor_line();
+            assert_eq!(d.text, "two");
+        }
+        let mut d = Document::default();
+        d.kill_editor_line();
+        assert_eq!(d.revision, 0);
+        d.insert("one\ntwo");
+        d.move_to(3, false);
+        d.kill_editor_line();
+        assert_eq!(d.text, "one\ntwo");
+    }
+
+    #[test]
+    fn vertical_selection_uses_logical_boundaries_and_retains_anchor() {
+        let mut d = Document {
+            text: "a界e\u{301}\r\nsecond\r\nlast".into(),
+            ..Document::default()
+        };
+        let anchor = "a界".len();
+        d.move_to(anchor, false);
+        d.select_vertical(true);
+        assert_eq!(d.selected_text(), Some("e\u{301}"));
+        d.select_vertical(true);
+        assert_eq!(d.selected_text(), Some("e\u{301}\r\nsecond"));
+        d.select_vertical(true);
+        assert_eq!(d.cursor, d.text.len());
+        d.select_vertical(true);
+        assert_eq!(d.cursor, d.text.len());
+        assert_eq!(d.anchor, Some(anchor));
+        d.move_to(anchor, false);
+        d.select_vertical(false);
+        assert_eq!(d.selected_text(), Some("a界"));
+        d.select_vertical(false);
+        assert_eq!(d.cursor, 0);
+        d.move_to(d.line_start(2), false);
+        d.select_vertical(false);
+        assert_eq!(d.selected_text(), Some("second\r\n"));
+    }
+
     #[test]
     fn preserves_crlf_and_final_newline() {
         let dir = tempfile::tempdir().unwrap();
