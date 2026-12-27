@@ -320,6 +320,7 @@ fn editor(frame: &mut Frame, app: &mut App) {
         let mut italic = false;
         let mut inline_code = false;
         let graphemes = text.grapheme_indices(true).collect::<Vec<_>>();
+        let list_marker = text.len() - text.trim_start_matches([' ', '\t']).len();
         let breaks = word_wrapped_rows(text, width, true);
         let mut breaks = breaks.iter().skip(1).peekable();
         let mut previous_star = false;
@@ -334,7 +335,13 @@ fn editor(frame: &mut Frame, app: &mut App) {
             if *g == "`" {
                 inline_code = !inline_code;
             }
-            if *g == "*" || *g == "_" {
+            let is_list_marker = *g == "*"
+                && *byte == list_marker
+                && graphemes
+                    .get(n + 1)
+                    .is_none_or(|(_, next)| matches!(*next, " " | "\t"));
+            let bold_marker = matches!(*g, "*" | "_") && !is_list_marker && (bold || previous_star);
+            if (*g == "*" || *g == "_") && !is_list_marker {
                 if !previous_star && graphemes.get(n + 1).is_some_and(|(_, next)| next == g) {
                     bold = !bold;
                     previous_star = true;
@@ -354,7 +361,7 @@ fn editor(frame: &mut Frame, app: &mut App) {
             } else if fence || inline_code {
                 style = style.fg(app.theme.green);
             } else {
-                if bold {
+                if bold || bold_marker {
                     style = style.fg(app.theme.accent).add_modifier(Modifier::BOLD);
                 }
                 if italic {
@@ -1900,11 +1907,20 @@ fn confirmation(frame: &mut Frame, app: &mut App) {
         w,
         h,
     );
-    let options = [
-        ("S", "Save current text and continue"),
-        ("D", "Discard unsaved text; keep already-saved edits"),
-        ("C / Esc", "Cancel"),
-    ];
+    let overwrite = matches!(app.pending, Some(Pending::Overwrite { .. }));
+    let options = if overwrite {
+        [
+            ("Y", "Yes — overwrite the changed file"),
+            ("N / Esc", "No — cancel saving"),
+            ("S", "Save as — choose another filename"),
+        ]
+    } else {
+        [
+            ("S", "Save current text and continue"),
+            ("D", "Discard unsaved text; keep already-saved edits"),
+            ("C / Esc", "Cancel"),
+        ]
+    };
     app.popup_choice_area = Rect::new(
         popup.x.saturating_add(1),
         popup.y.saturating_add(4),
@@ -1913,6 +1929,9 @@ fn confirmation(frame: &mut Frame, app: &mut App) {
     );
     app.popup_choice_start = 0;
     let question = match app.pending.as_ref() {
+        Some(Pending::Overwrite { .. }) => {
+            "File changed on disk. Do you want to overwrite it?".into()
+        }
         Some(Pending::Quit) => "Leave Qued? Unsaved or pending work will be affected.".into(),
         Some(Pending::Open(_)) => {
             "Open another document? Unsaved or pending work will be affected.".into()
@@ -3478,6 +3497,81 @@ mod tests {
             }
         }
         panic!("No Markdown span for {needle:?}");
+    }
+
+    #[test]
+    fn editor_colors_both_bold_delimiters_without_styling_following_text() {
+        for theme in ["mocha", "daylight"] {
+            for text in [
+                "1. **Text** - this is my text",
+                "* **Text** - this is my text",
+                "1. __Text__ - this is my text",
+            ] {
+                let mut app = App::new(None).unwrap();
+                app.theme = crate::config::Theme::named(theme);
+                app.document.text = text.into();
+                let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+                let buffer = terminal.backend().buffer();
+                let start = text.find("Text").unwrap() - 2;
+                let end = start + "**Text**".len();
+                for (offset, _) in text.char_indices() {
+                    let cell = &buffer[(app.editor_area.x + offset as u16, app.editor_area.y)];
+                    let bold = (start..end).contains(&offset);
+                    assert_eq!(
+                        cell.modifier.contains(Modifier::BOLD),
+                        bold,
+                        "{text}: {offset}"
+                    );
+                    assert_eq!(
+                        cell.fg,
+                        if bold { app.theme.accent } else { app.theme.fg },
+                        "{text}: {offset}"
+                    );
+                    assert!(!cell.modifier.contains(Modifier::ITALIC));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn editor_star_list_markers_do_not_italicize_items() {
+        let text = "* plain item\n  * nested item\n\t*\ttab item\n* *italic* plain\n* **bold** plain\n* 界👩‍💻 plain\n*italic* plain";
+        for theme in ["mocha", "daylight"] {
+            let mut app = App::new(None).unwrap();
+            app.theme = crate::config::Theme::named(theme);
+            app.document.text = text.into();
+            let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            for (row, needle, modifier, color) in [
+                (0, "* plain item", Modifier::empty(), app.theme.fg),
+                (1, "* nested item", Modifier::empty(), app.theme.fg),
+                (2, "tab item", Modifier::empty(), app.theme.fg),
+                (3, "italic", Modifier::ITALIC, app.theme.yellow),
+                (3, "plain", Modifier::empty(), app.theme.fg),
+                (4, "bold", Modifier::BOLD, app.theme.accent),
+                (4, "plain", Modifier::empty(), app.theme.fg),
+                (5, "plain", Modifier::empty(), app.theme.fg),
+                (6, "italic", Modifier::ITALIC, app.theme.yellow),
+                (6, "plain", Modifier::empty(), app.theme.fg),
+            ] {
+                let y = app.editor_area.y + row;
+                let rendered = (app.editor_area.x..app.editor_area.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>();
+                let prefix = &rendered[..rendered.find(needle).unwrap()];
+                let x = app.editor_area.x + display_width(prefix) as u16;
+                let cell = &buffer[(x, y)];
+                assert_eq!(
+                    cell.modifier & (Modifier::BOLD | Modifier::ITALIC),
+                    modifier,
+                    "{theme}: {row}: {needle}"
+                );
+                assert_eq!(cell.fg, color, "{theme}: {row}: {needle}");
+            }
+            assert_eq!(app.document.text, text);
+        }
     }
 
     #[test]
