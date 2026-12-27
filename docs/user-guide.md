@@ -2,7 +2,7 @@
 
 ## Editor and focus
 
-Start with `qued [file]`. Type in the editor. Tab switches editor/chat focus.
+Start with `qued [file]`. Type in the editor. Tab key switches editor/chat focus.
 
 ## Document tabs
 
