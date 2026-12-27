@@ -1900,11 +1900,20 @@ fn confirmation(frame: &mut Frame, app: &mut App) {
         w,
         h,
     );
-    let options = [
-        ("S", "Save current text and continue"),
-        ("D", "Discard unsaved text; keep already-saved edits"),
-        ("C / Esc", "Cancel"),
-    ];
+    let overwrite = matches!(app.pending, Some(Pending::Overwrite { .. }));
+    let options = if overwrite {
+        [
+            ("Y", "Yes — overwrite the changed file"),
+            ("N / Esc", "No — cancel saving"),
+            ("S", "Save as — choose another filename"),
+        ]
+    } else {
+        [
+            ("S", "Save current text and continue"),
+            ("D", "Discard unsaved text; keep already-saved edits"),
+            ("C / Esc", "Cancel"),
+        ]
+    };
     app.popup_choice_area = Rect::new(
         popup.x.saturating_add(1),
         popup.y.saturating_add(4),
@@ -1913,6 +1922,9 @@ fn confirmation(frame: &mut Frame, app: &mut App) {
     );
     app.popup_choice_start = 0;
     let question = match app.pending.as_ref() {
+        Some(Pending::Overwrite { .. }) => {
+            "File changed on disk. Do you want to overwrite it?".into()
+        }
         Some(Pending::Quit) => "Leave Qued? Unsaved or pending work will be affected.".into(),
         Some(Pending::Open(_)) => {
             "Open another document? Unsaved or pending work will be affected.".into()

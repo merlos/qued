@@ -97,7 +97,7 @@ entering the UI. `qued --help` shows CLI options.
   before advancing to the next agent. Additional agents join automatically;
   **Ctrl+G** cycles only the current agent's mode.
 - `/files` browses files; `/open "a file.md"` opens/creates a document.
-- `/save` or **Ctrl+S** opens a filename popup for an unnamed document;
+- `/save` or **Ctrl+S** opens a filename popup for an unnamed document. If a saved file changes on disk, save prompts for **Yes / No / Save as**; Enter or `y` overwrites, `n` or Escape cancels, and `s` chooses another filename;
   `/save "draft.md"` supplies the path directly.
 - Select text in the editor, switch to chat, and use `/attach` to pin a snapshot.
 - Use `/mode chat` for read-only discussion or `/mode agent` for full-document edits

@@ -115,11 +115,16 @@ pub struct Explorer {
     pub selected: usize,
     pub scroll: usize,
 }
+#[derive(Clone)]
 pub enum Pending {
     Quit,
     Open(PathBuf),
     Recover(String),
     CloseTab(usize),
+    Overwrite {
+        path: PathBuf,
+        return_to_save_prompt: bool,
+    },
 }
 
 fn tab_title_for_mouse(tab: &Tab) -> String {
@@ -2563,8 +2568,22 @@ impl App {
             });
             self.notify(Level::Info, "Enter a filename to save; Esc cancels");
         } else {
-            self.document.save(path)?;
-            self.notify(Level::Success, "Saved");
+            match self.document.save(path) {
+                Ok(()) => self.notify(Level::Success, "Saved"),
+                Err(error) if format!("{error:#}").starts_with("File changed on disk") => {
+                    let absolute_path = crate::document::absolute(
+                        path.or(self.document.path.as_deref())
+                            .context("Missing save path")?,
+                    )?;
+                    self.pending = Some(Pending::Overwrite {
+                        path: absolute_path,
+                        return_to_save_prompt: false,
+                    });
+                    self.popup_selected = 0;
+                    self.notify(Level::Warning, "File changed on disk");
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -2825,6 +2844,17 @@ impl App {
                             self.perform(operation);
                         }
                     }
+                    Err(error) if format!("{error:#}").starts_with("File changed on disk") => {
+                        self.save_prompt = None;
+                        let path = self.resolve(&input);
+                        let path = crate::document::absolute(&path).unwrap_or(path);
+                        self.pending = Some(Pending::Overwrite {
+                            path,
+                            return_to_save_prompt: true,
+                        });
+                        self.popup_selected = 0;
+                        self.notify(Level::Warning, "File changed on disk");
+                    }
                     Err(error) => {
                         let error = format!("{error:#}");
                         self.save_prompt.as_mut().unwrap().error = Some(error.clone());
@@ -2872,6 +2902,21 @@ impl App {
         }
     }
     fn confirm_key(&mut self, key: KeyEvent) {
+        if matches!(self.pending, Some(Pending::Overwrite { .. })) {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.pending = None;
+                    self.notify(Level::Info, "Overwrite cancelled");
+                }
+                KeyCode::Up => self.popup_selected = self.popup_selected.saturating_sub(1),
+                KeyCode::Down => self.popup_selected = (self.popup_selected + 1).min(2),
+                KeyCode::Enter => self.confirm_choice(self.popup_selected),
+                KeyCode::Char('y') | KeyCode::Char('Y') => self.confirm_choice(0),
+                KeyCode::Char('s') | KeyCode::Char('S') => self.confirm_choice(2),
+                _ => {}
+            }
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('c') => self.pending = None,
             KeyCode::Up => self.popup_selected = self.popup_selected.saturating_sub(1),
@@ -2884,6 +2929,47 @@ impl App {
     }
 
     fn confirm_choice(&mut self, choice: usize) {
+        if let Some(Pending::Overwrite {
+            path,
+            return_to_save_prompt,
+        }) = self.pending.clone()
+        {
+            match choice {
+                0 => match self.document.overwrite(Some(&path)) {
+                    Ok(()) => {
+                        self.pending = None;
+                        self.notify(Level::Success, "Saved; file overwritten");
+                    }
+                    Err(error) => self.notify(
+                        Level::Error,
+                        format!("Overwrite failed: {error:#}; Esc cancels"),
+                    ),
+                },
+                1 => {
+                    self.pending = None;
+                    self.notify(Level::Info, "Overwrite cancelled");
+                }
+                2 => {
+                    self.pending = None;
+                    self.save_prompt = Some(SavePrompt {
+                        input: if return_to_save_prompt {
+                            path.to_string_lossy().into_owned()
+                        } else {
+                            String::new()
+                        },
+                        cursor: if return_to_save_prompt {
+                            path.to_string_lossy().len()
+                        } else {
+                            0
+                        },
+                        error: None,
+                    });
+                    self.notify(Level::Info, "Enter a filename to save; Esc cancels");
+                }
+                _ => {}
+            }
+            return;
+        }
         match choice {
             0 => {
                 if let Some(Pending::CloseTab(index)) = self.pending
@@ -2972,6 +3058,7 @@ impl App {
                 Err(e) => self.notify(Level::Error, format!("Cannot open: {e:#}")),
             },
             Pending::CloseTab(index) => self.close_tab_now(index),
+            Pending::Overwrite { .. } => {}
             Pending::Recover(id) => {
                 let result = self
                     .live

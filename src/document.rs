@@ -420,6 +420,14 @@ impl Document {
     }
 
     pub fn save(&mut self, requested: Option<&Path>) -> Result<()> {
+        self.save_inner(requested, false)
+    }
+
+    pub fn overwrite(&mut self, requested: Option<&Path>) -> Result<()> {
+        self.save_inner(requested, true)
+    }
+
+    fn save_inner(&mut self, requested: Option<&Path>, allow_external_change: bool) -> Result<()> {
         let backing = self
             .temporary
             .as_ref()
@@ -438,7 +446,7 @@ impl Document {
                 bail!("Refusing to overwrite another file: {}", path.display());
             }
             let current = read_text(&path)?;
-            if self.disk_baseline.as_deref() != Some(&current) {
+            if !allow_external_change && self.disk_baseline.as_deref() != Some(&current) {
                 bail!("File changed on disk; save to a new path or reopen it");
             }
         } else if same && self.disk_baseline.is_some() {
@@ -454,7 +462,9 @@ impl Document {
         temp.write_all(self.text.as_bytes())?;
         temp.as_file().sync_all()?;
         if same && path.exists() {
-            if self.disk_baseline.as_deref() != Some(read_text(&path)?.as_str()) {
+            if !allow_external_change
+                && self.disk_baseline.as_deref() != Some(read_text(&path)?.as_str())
+            {
                 bail!("File changed during save; destination left untouched");
             }
             temp.persist(&path)
@@ -790,7 +800,7 @@ mod tests {
         assert!(d.dirty());
     }
     #[test]
-    fn external_changes_are_not_overwritten() {
+    fn external_changes_are_not_overwritten_without_explicit_overwrite() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("text");
         fs::write(&path, "old").unwrap();
@@ -798,7 +808,9 @@ mod tests {
         d.insert("new");
         fs::write(&path, "external").unwrap();
         assert!(d.save(None).is_err());
-        assert_eq!(fs::read_to_string(path).unwrap(), "external");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+        d.overwrite(None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "newold");
     }
     #[test]
     fn display_positions_include_tabs_and_wide_characters() {

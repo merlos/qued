@@ -122,6 +122,8 @@ Popup questions and answers use distinct colors, with one answer per line. Use
 Up/Down and Enter, click an answer, or press its displayed shortcut. Escape cancels
 where shown. This interaction is consistent across confirmations, permissions,
 provider setup, credential warnings, model selection, and command suggestions.
+If a saved file changes on disk, Ctrl+S and explicit saves show **File changed on disk. Do you want to overwrite it?** Yes is selected by default. Press Enter or `y` to overwrite, `n` or Escape to cancel, or `s` to open Save As and choose another filename. No and Escape leave the document and disk unchanged.
+
 Existing symlinks resolve to their targets. NUL-containing or non-UTF-8 files are
 rejected, as are files larger than 8 MiB.
 
