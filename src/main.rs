@@ -96,7 +96,6 @@ fn main() -> Result<()> {
         PushKeyboardEnhancementFlags(
             KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
         )
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
