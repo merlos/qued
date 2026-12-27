@@ -2,7 +2,7 @@
 
 ## Product decisions
 
-- Rust terminal application, one UTF-8 document at a time.
+- Rust terminal application with multiple open UTF-8 documents represented as tabs.
 - Application, executable, release archive, and configuration/state directory name: `qued`.
 - Default theme: Catppuccin-inspired Mocha; contrasting daylight theme.
 - Preserve Markdown syntax in the editor; this is not a rich-text preview.

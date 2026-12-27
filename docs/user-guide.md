@@ -3,6 +3,14 @@
 ## Editor and focus
 
 Start with `qued [file]`. Type in the editor. Tab switches editor/chat focus.
+
+## Document tabs
+
+Open another file with `/open "a file.md"` or the file explorer to open it in a new tab. Clicking an existing open file activates its tab instead of opening a duplicate. The tab strip shows the filename, an unsaved `●` marker, and a review `◇` marker. Click a title to activate it or `+` to create an unnamed document.
+
+Use **Ctrl+Tab** for the next tab and **Ctrl+Shift+Tab** for the previous tab. **Ctrl+PageDown / Ctrl+PageUp** are portable fallbacks for terminals that do not report modified Tab keys. **Alt+1–Alt+8** select tabs 1–8, **Alt+9** selects the last tab, and **Alt+0** returns to the previously active tab.
+
+`/tab next`, `/tab prev`, `/tab last`, `/tab back`, `/tab new`, and `/tab <number>` provide command fallbacks. `/tabs` is an alias for tab navigation help.
 Arrows move; Shift+arrows select. Ctrl+Left/Right moves by word. Home/End moves to
 line boundaries, Ctrl+Home/End to document boundaries, and PageUp/Down by ten lines.
 Ctrl+Space starts a selection at the cursor; arrows then extend it until Escape

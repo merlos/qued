@@ -33,7 +33,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/files", "Open file explorer"),
     ("/save", "Save: /save [path]"),
     ("/open", "Open/create: /open <path>"),
-    ("/tab", "Switch tab: /tab next|prev|last|back|new|<number>"),
+    (
+        "/tab",
+        "Switch tab: /tab next|prev|last|back|new|<number> (Ctrl+Tab/Ctrl+Shift+Tab)",
+    ),
     ("/keys", "Current keybindings"),
     ("/theme", "Choose mocha or daylight"),
     ("/agents", "Select agent: /agents [name]"),
@@ -4008,6 +4011,59 @@ mod tests {
 
         app.activate_previous_active_tab();
         assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn alt_numbers_previous_tab_and_tab_commands() {
+        let mut app = app();
+        app.tabs.push(Tab::new(Document::default()));
+        app.tabs.push(Tab::new(Document::default()));
+
+        app.key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 2);
+        app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 0);
+        app.key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 2);
+        app.key(KeyEvent::new(KeyCode::Char('9'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 2);
+
+        app.command("/tab 1").unwrap();
+        assert_eq!(app.active_tab, 0);
+        app.command("/tab next").unwrap();
+        assert_eq!(app.active_tab, 1);
+        app.command("/tab prev").unwrap();
+        assert_eq!(app.active_tab, 0);
+        app.command("/tab last").unwrap();
+        assert_eq!(app.active_tab, 2);
+        app.command("/tab back").unwrap();
+        assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn tab_mouse_title_and_plus_controls() {
+        let mut app = app();
+        app.tab_area = Rect::new(0, 0, 80, 1);
+        app.tabs.push(Tab::new(Document::default()));
+
+        let first_width =
+            unicode_width::UnicodeWidthStr::width(tab_title_for_mouse(&app.tabs[0]).as_str())
+                as u16;
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: first_width,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.active_tab, 1);
+
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 79,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.tabs.len(), 3);
     }
 
     #[test]
