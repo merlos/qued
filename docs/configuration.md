@@ -115,28 +115,100 @@ names are supported by event normalization. Global Ctrl+S, Ctrl+Q and Tab are
 reserved and cannot be overridden by editor bindings. Multi-key chords and
 chat-specific custom binding maps are not implemented.
 
-Available editor actions: `left`, `right`, `up`, `down`, `home`, `end`, `delete`,
-`backspace`, `kill_line`, `mark`, `select_all`, `cut`, `copy`, `paste`, `undo`,
-`redo`, `bold`, `italic`, `bold_or_left`, `italic_or_kill_line`, `none`.
-`bold`/`italic` wrap selected Markdown source; without a selection they do nothing.
-The conditional actions format a selection, otherwise move left or kill the line.
-Editor `kill_line` deletes to line end and removes an already-empty line.
-`mark` starts selection; arrows extend it and Escape clears it. Selecting Up/Down
-uses logical line boundaries.
-Unknown actions reject the profile. `/keys` shows resolved bindings.
+### Global, pane, chat, and tab bindings
 
-### Default profile subsets
+| Action | Keybinding | Description |
+|---|---|---|
+| Switch pane | Tab | Switch between editor and chat. |
+| Cycle agent/mode | Shift+Tab | Visit every loaded agent/mode pair. |
+| Cycle current mode | Ctrl+G | Cycle only the current agent's modes. |
+| Save | Ctrl+S | Save the active document. |
+| Quit | Ctrl+Q | Exit safely. |
+| New tab | Ctrl+T | Create an unnamed tab. |
+| Next tab | Ctrl+Tab or Ctrl+PageDown | Select the next tab. |
+| Previous tab | Ctrl+Shift+Tab or Ctrl+PageUp | Select the previous tab. |
+| Previously active tab | Alt+0 | Return to the previously active tab. |
+| Select tab | Alt+1–Alt+8 | Select a numbered tab. |
+| Select last tab | Alt+9 | Select the last tab. |
+| Close tab | Click × or `/tab close [number]` | Close a tab, with confirmation for dirty/pending work. |
+| Submit chat | Enter | Submit the composer. |
+| Insert chat newline | Ctrl+J or Shift+Enter | Insert a newline. |
+| Complete chat command | Tab | Complete a slash command without submitting. |
+| Move prompt line boundary | Ctrl+A / Ctrl+E | Move to logical line start/end. |
+| Delete prompt to end | Ctrl+K | Delete from cursor to line end. |
+| Select prompt text | Shift+Arrows or mouse drag | Extend/create prompt selection. |
+| Select all prompt/message | Ctrl+Shift+A | Select all prompt text or clicked message text. |
 
-VS Code: Ctrl+A/E line start/end, Ctrl+Space starts selection, Ctrl+B bold,
-Ctrl+K italic with a selection or delete-to-end/remove-empty-line without one,
-Ctrl+C/X/V internal copy/cut/paste, Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo.
+### Available YAML editor actions
 
-Emacs: Ctrl+B bold with a selection or left without one; Ctrl+F moves right,
-Ctrl+P/N line movement, Ctrl+A/E line start/end, Ctrl+K italic with a selection
-or delete-to-end/remove-empty-line without one, Ctrl+D delete, Ctrl+H backspace,
-Ctrl+Space mark, Ctrl+W cut,
-Alt+W copy, Ctrl+Y paste, Ctrl+Z undo. Escape clears the mark. These are familiar
-editing subsets, not complete emulator/key-chord compatibility.
+| Action | Description |
+|---|---|
+| `left` | Move the cursor left. |
+| `right` | Move the cursor right. |
+| `up` | Move the cursor up. |
+| `down` | Move the cursor down. |
+| `home` | Move to the beginning of the logical line. |
+| `end` | Move to the end of the logical line. |
+| `delete` | Delete the character or selection at the cursor. |
+| `backspace` | Delete backward, including the selected text. |
+| `kill_line` | Delete from the cursor to line end or remove an empty line. |
+| `bold` | Wrap a selected Markdown range in bold markers. |
+| `italic` | Wrap a selected Markdown range in italic markers. |
+| `bold_or_left` | Wrap a selection in bold markers; otherwise move left. |
+| `italic_or_kill_line` | Wrap a selection in italic markers; otherwise delete/kill the line. |
+| `mark` | Start sticky selection at the cursor. |
+| `select_all` | Select the complete document. |
+| `cut` | Cut the current selection to the internal clipboard. |
+| `copy` | Copy the current selection to the internal clipboard. |
+| `paste` | Paste from the internal clipboard. |
+| `undo` | Undo the last ordinary editor edit. |
+| `redo` | Redo the last undone editor edit. |
+| `none` | Disable this keybinding. |
+
+`bold`/`italic` act only on a selection. The conditional actions format a selection,
+otherwise move left or kill the line. `mark` starts selection; arrows extend it and
+Escape clears it. Selecting Up/Down uses logical line boundaries. Unknown actions
+reject the profile. `/keys` shows resolved bindings.
+
+### Default profile keybindings
+
+#### VS Code profile
+
+| Action | Keybinding |
+|---|---|
+| `home` | Ctrl+A |
+| `end` | Ctrl+E |
+| `bold` | Ctrl+B |
+| `italic_or_kill_line` | Ctrl+K |
+| `mark` | Ctrl+Space |
+| `copy` | Ctrl+C |
+| `cut` | Ctrl+X |
+| `paste` | Ctrl+V |
+| `undo` | Ctrl+Z |
+| `redo` | Ctrl+Y or Ctrl+Shift+Z |
+
+#### Emacs profile
+
+| Action | Keybinding |
+|---|---|
+| `bold_or_left` | Ctrl+B |
+| `right` | Ctrl+F |
+| `up` | Ctrl+P |
+| `down` | Ctrl+N |
+| `home` | Ctrl+A |
+| `end` | Ctrl+E |
+| `italic_or_kill_line` | Ctrl+K |
+| `delete` | Ctrl+D |
+| `backspace` | Ctrl+H |
+| `mark` | Ctrl+Space |
+| `cut` | Ctrl+W |
+| `copy` | Alt+W |
+| `paste` | Ctrl+Y |
+| `undo` | Ctrl+Z |
+
+These are familiar editing subsets, not complete emulator/key-chord compatibility.
+Escape clears the mark. Shift+Arrow, mouse selection, and the built-in movement keys
+are also available from either profile.
 
 ## Custom agents
 

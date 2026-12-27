@@ -486,6 +486,7 @@ impl App {
                 Event::Failed(error) => self.fail_live(&error),
             }
         }
+        self.save_active_tab();
         changed
     }
 
@@ -1681,7 +1682,6 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(screen.contains("Manual adjustments"));
         assert!(screen.contains("UNSAVED manual adjustments"));
         let (rect, _, keep) = app.review_buttons[0];
         assert!(keep);

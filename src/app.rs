@@ -33,6 +33,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/files", "Open file explorer"),
     ("/save", "Save: /save [path]"),
     ("/open", "Open/create: /open <path>"),
+    (
+        "/tab",
+        "Switch tab: /tab next|prev|last|back|new|close [number]|<number> (Ctrl+Tab/Ctrl+Shift+Tab)",
+    ),
     ("/keys", "Current keybindings"),
     ("/theme", "Choose mocha or daylight"),
     ("/agents", "Select agent: /agents [name]"),
@@ -81,6 +85,7 @@ pub struct Attachment {
     pub text: String,
     pub label: String,
 }
+#[derive(Clone)]
 pub struct Proposal {
     pub mock: bool,
     pub revision: u64,
@@ -90,6 +95,7 @@ pub struct Proposal {
     pub hunks: Vec<ProposalHunk>,
     pub active_hunk: usize,
 }
+#[derive(Clone)]
 pub struct ProposalHunk {
     /// Byte range relative to `Proposal::original`.
     pub range: Range<usize>,
@@ -113,6 +119,49 @@ pub enum Pending {
     Quit,
     Open(PathBuf),
     Recover(String),
+    CloseTab(usize),
+}
+
+fn tab_title_for_mouse(tab: &Tab) -> String {
+    let name = tab
+        .document
+        .path
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("Untitled");
+    let marker = if tab.document.dirty() {
+        " ●"
+    } else if tab.review.is_some() {
+        " ◇"
+    } else {
+        ""
+    };
+    format!(" {name}{marker} × ")
+}
+
+pub struct Tab {
+    pub document: Document,
+    pub proposal: Option<Proposal>,
+    pub review: Option<crate::review::Review>,
+    pub attachment: Option<Attachment>,
+    pub editor_scroll: usize,
+    pub editor_horizontal: usize,
+    pub follow_editor: bool,
+}
+
+impl Tab {
+    fn new(document: Document) -> Self {
+        Self {
+            document,
+            proposal: None,
+            review: None,
+            attachment: None,
+            editor_scroll: 0,
+            editor_horizontal: 0,
+            follow_editor: true,
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Agent {
@@ -206,6 +255,11 @@ enum ChatDrag {
 pub struct App {
     pub live: crate::live::Live,
     pub document: Document,
+    pub tabs: Vec<Tab>,
+    pub active_tab: usize,
+    pub previous_tab: Option<usize>,
+    pub tab_scroll: usize,
+    pub tab_area: Rect,
     pub config: Config,
     pub bindings: Bindings,
     pub theme: Theme,
@@ -325,6 +379,147 @@ pub struct RecoveryPicker {
 }
 
 impl App {
+    pub(crate) fn save_active_tab(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.document = self.document.clone();
+            tab.proposal = self.proposal.clone();
+            tab.review = self.review.clone();
+            tab.attachment = self.attachment.clone();
+            tab.editor_scroll = self.editor_scroll;
+            tab.editor_horizontal = self.editor_horizontal;
+            tab.follow_editor = self.follow_editor;
+        }
+    }
+
+    fn restore_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.save_active_tab();
+        self.previous_tab = Some(self.active_tab);
+        self.active_tab = index;
+        if let Some(tab) = self.tabs.get(index) {
+            self.document = tab.document.clone();
+            self.proposal = tab.proposal.clone();
+            self.review = tab.review.clone();
+            self.attachment = tab.attachment.clone();
+            self.editor_scroll = tab.editor_scroll;
+            self.editor_horizontal = tab.editor_horizontal;
+            self.follow_editor = tab.follow_editor;
+        }
+        self.review_view_rows.clear();
+        self.review_row_hunks.clear();
+        self.review_buttons.clear();
+    }
+
+    pub fn activate_next_tab(&mut self) {
+        if self.tabs.len() > 1 {
+            let next = (self.active_tab + 1) % self.tabs.len();
+            self.restore_tab(next);
+        }
+    }
+
+    pub fn activate_previous_tab(&mut self) {
+        if self.tabs.len() > 1 {
+            let previous = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
+            self.restore_tab(previous);
+        }
+    }
+
+    pub fn activate_previous_active_tab(&mut self) {
+        if let Some(previous) = self.previous_tab
+            && previous < self.tabs.len()
+            && previous != self.active_tab
+        {
+            self.restore_tab(previous);
+        }
+    }
+
+    pub fn activate_tab(&mut self, index: usize) {
+        if index < self.tabs.len() && index != self.active_tab {
+            self.restore_tab(index);
+        }
+    }
+
+    pub fn close_tab_now(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.save_active_tab();
+        if self.tabs.len() == 1 {
+            self.tabs[0] = Tab::new(Document::default());
+            self.document = Document::default();
+            self.proposal = None;
+            self.review = None;
+            self.attachment = None;
+            self.active_tab = 0;
+            self.previous_tab = None;
+            self.editor_scroll = 0;
+            self.editor_horizontal = 0;
+            self.follow_editor = true;
+            return;
+        }
+
+        if index == self.active_tab {
+            self.tabs.remove(index);
+            let next = if index < self.tabs.len() {
+                index
+            } else {
+                index - 1
+            };
+            self.active_tab = next;
+            self.previous_tab = Some(next);
+            if let Some(tab) = self.tabs.get(next) {
+                self.document = tab.document.clone();
+                self.proposal = tab.proposal.clone();
+                self.review = tab.review.clone();
+                self.attachment = tab.attachment.clone();
+                self.editor_scroll = tab.editor_scroll;
+                self.editor_horizontal = tab.editor_horizontal;
+                self.follow_editor = tab.follow_editor;
+            }
+        } else {
+            self.tabs.remove(index);
+            if index < self.active_tab {
+                self.active_tab -= 1;
+            }
+        }
+        self.review_view_rows.clear();
+        self.review_row_hunks.clear();
+        self.review_buttons.clear();
+    }
+
+    pub fn request_close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.save_active_tab();
+        let tab_dirty = self.tabs[index].document.dirty()
+            || (index == self.active_tab
+                && (self.proposal.is_some() || self.review.is_some() || self.busy()));
+        if tab_dirty {
+            self.pending = Some(Pending::CloseTab(index));
+            self.popup_selected = 0;
+        } else {
+            self.close_tab_now(index);
+        }
+    }
+
+    pub fn add_tab(&mut self) {
+        self.save_active_tab();
+        self.previous_tab = Some(self.active_tab);
+        self.tabs.push(Tab::new(Document::default()));
+        self.active_tab = self.tabs.len() - 1;
+        self.document = Document::default();
+        self.proposal = None;
+        self.review = None;
+        self.attachment = None;
+        self.editor_scroll = 0;
+        self.editor_horizontal = 0;
+        self.follow_editor = true;
+        self.focus = Focus::Editor;
+    }
+
     pub fn selection_label(&self) -> Option<String> {
         let lines = self.document.selected_lines()?;
         Some(if lines.start() == lines.end() {
@@ -367,6 +562,11 @@ impl App {
         };
         let mut app = Self {
             live: crate::live::Live::default(),
+            tabs: vec![Tab::new(document.clone())],
+            active_tab: 0,
+            previous_tab: None,
+            tab_scroll: 0,
+            tab_area: Rect::default(),
             document,
             theme: Theme::named(&config.theme),
             config,
@@ -516,6 +716,7 @@ impl App {
         let cursor = self.document.cursor;
         self.key_inner(key);
         self.sync_review();
+        self.save_active_tab();
         if self.document.cursor != cursor {
             self.select_change_at_cursor();
         }
@@ -566,6 +767,42 @@ impl App {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if (ctrl && key.code == KeyCode::Tab) || (ctrl && matches!(key.code, KeyCode::Char('\t'))) {
+            if key.modifiers.contains(KeyModifiers::SHIFT) {
+                self.activate_previous_tab();
+            } else {
+                self.activate_next_tab();
+            }
+            return;
+        }
+        if ctrl && key.code == KeyCode::PageDown {
+            self.activate_next_tab();
+            return;
+        }
+        if ctrl && key.code == KeyCode::PageUp {
+            self.activate_previous_tab();
+            return;
+        }
+        if alt
+            && let KeyCode::Char(c) = key.code
+            && let Some(digit) = c.to_digit(10)
+        {
+            match digit {
+                0 => self.activate_previous_active_tab(),
+                1..=8 => self.activate_tab(digit as usize - 1),
+                9 => {
+                    let index = self.tabs.len().saturating_sub(1);
+                    self.activate_tab(index);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('t') {
+            self.add_tab();
+            return;
+        }
         if ctrl && key.code == KeyCode::Char('q') {
             self.request(Pending::Quit);
             return;
@@ -589,6 +826,10 @@ impl App {
             return;
         }
         if (self.proposal.is_some() || self.review.is_some()) && self.change_review_key(key) {
+            return;
+        }
+        if ctrl && key.code == KeyCode::BackTab {
+            self.activate_previous_tab();
             return;
         }
         if key.code == KeyCode::BackTab
@@ -1071,6 +1312,7 @@ impl App {
         self.sync_review();
         self.paste_inner(text);
         self.sync_review();
+        self.save_active_tab();
     }
 
     fn paste_inner(&mut self, text: &str) {
@@ -1193,6 +1435,38 @@ impl App {
                     self.request(Pending::Open(self.resolve(p)));
                 } else {
                     self.show_explorer(self.workspace.clone())?;
+                }
+            }
+            "/tab" | "/tabs" => {
+                match arg {
+                    Some("next") => self.activate_next_tab(),
+                    Some("prev" | "previous") => self.activate_previous_tab(),
+                    Some("last") => {
+                        let index = self.tabs.len().saturating_sub(1);
+                        self.activate_tab(index);
+                    }
+                    Some("back") => self.activate_previous_active_tab(),
+                    Some("new") => self.add_tab(),
+                    Some("close") => {
+                        if let Some(index) = args.get(2).and_then(|value| value.parse::<usize>().ok()) {
+                            self.request_close_tab(index.saturating_sub(1));
+                        } else {
+                            self.request_close_tab(self.active_tab);
+                        }
+                    }
+                    Some(index) => {
+                        let index = index.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+                        if let Some(index) = index {
+                            if index < self.tabs.len() {
+                                self.activate_tab(index);
+                            } else {
+                                bail!("Tab index out of range");
+                            }
+                        } else {
+                            bail!("Usage: /tab next|prev|last|back|new|close [number]|<number>");
+                        }
+                    }
+                    None => self.notify(Level::Info, "Tabs: Ctrl+Tab next · Ctrl+Shift+Tab previous · Alt+0 previous · Alt+1-9 numbers/last"),
                 }
             }
             "/new" => {
@@ -1410,11 +1684,25 @@ impl App {
             }
             "/keys" => {
                 let mut text = format!(
-                    "Profile: {}\nGlobal: Tab focus; Shift+Tab next agent/mode; Ctrl+G next mode; Ctrl+S save; Ctrl+Q quit\nChat: Enter submit; Ctrl+J newline; Tab complete; Ctrl+A/E line start/end; Ctrl+K delete to line end; Shift+arrows select prompt; Ctrl+Shift+A selects all in prompt/clicked message; drag message text to select and copy\nEditor: arrows, Shift+arrows select, Home/End, PgUp/PgDown\nCopy/cut/paste bindings also work in the prompt; messages are read-only. Shortcuts use an internal clipboard; terminal paste is supported.\n",
+                    "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
+                    self.config.keybindings,
                     self.config.keybindings
                 );
-                for (key, action) in &self.bindings.editor {
-                    text.push_str(&format!("{key}: {action}\n"));
+                let mut resolved = self.bindings.editor.iter().collect::<Vec<_>>();
+                resolved.sort_by(|(left_key, left_action), (right_key, right_action)| {
+                    left_action.cmp(right_action).then_with(|| left_key.cmp(right_key))
+                });
+                for (key, action) in resolved {
+                    text.push_str(&format!(
+                        "| `{}` | `{}` | {} |\n",
+                        action,
+                        key,
+                        Bindings::action_description(action)
+                    ));
+                }
+                text.push_str("\n## Available YAML actions\n| Action | Description |\n|---|---|\n");
+                for (action, description) in Bindings::available_actions() {
+                    text.push_str(&format!("| `{action}` | {description} |\n"));
                 }
                 self.message("keys", text);
             }
@@ -2598,6 +2886,22 @@ impl App {
     fn confirm_choice(&mut self, choice: usize) {
         match choice {
             0 => {
+                if let Some(Pending::CloseTab(index)) = self.pending
+                    && index != self.active_tab
+                    && let Some(tab) = self.tabs.get_mut(index)
+                {
+                    match tab.document.save(None) {
+                        Ok(()) => {
+                            if let Some(p) = self.pending.take() {
+                                self.perform(p);
+                            }
+                        }
+                        Err(e) => {
+                            self.notify(Level::Error, format!("Save failed: {e:#}; Esc cancels"))
+                        }
+                    }
+                    return;
+                }
                 if self.document.path.is_none() {
                     self.save(None);
                 } else {
@@ -2630,6 +2934,30 @@ impl App {
             }
             Pending::Open(path) => match open_or_new(&path) {
                 Ok(d) => {
+                    self.save_active_tab();
+                    let identity = d
+                        .path
+                        .as_ref()
+                        .and_then(|path| absolute(path).ok())
+                        .map(|path| path.to_string_lossy().to_string());
+                    if let Some(identity) = identity
+                        && let Some(index) = self.tabs.iter().position(|tab| {
+                            tab.document
+                                .path
+                                .as_ref()
+                                .and_then(|path| absolute(path).ok())
+                                .is_some_and(|tab_path| tab_path.to_string_lossy() == identity)
+                        })
+                    {
+                        self.restore_tab(index);
+                        self.explorer = None;
+                        self.focus = Focus::Editor;
+                        self.notify(Level::Success, "Existing document tab activated");
+                        return;
+                    }
+                    self.previous_tab = Some(self.active_tab);
+                    self.tabs.push(Tab::new(d.clone()));
+                    self.active_tab = self.tabs.len() - 1;
                     self.document = d;
                     self.review = None;
                     self.proposal = None;
@@ -2639,10 +2967,11 @@ impl App {
                     self.editor_horizontal = 0;
                     self.follow_editor = true;
                     self.focus = Focus::Editor;
-                    self.notify(Level::Success, "Document opened");
+                    self.notify(Level::Success, "Document opened in new tab");
                 }
                 Err(e) => self.notify(Level::Error, format!("Cannot open: {e:#}")),
             },
+            Pending::CloseTab(index) => self.close_tab_now(index),
             Pending::Recover(id) => {
                 let result = self
                     .live
@@ -2653,6 +2982,10 @@ impl App {
                     .and_then(Document::from_recovery);
                 match result {
                     Ok(d) => {
+                        self.save_active_tab();
+                        self.previous_tab = Some(self.active_tab);
+                        self.tabs.push(Tab::new(d.clone()));
+                        self.active_tab = self.tabs.len() - 1;
                         self.document = d;
                         self.review = None;
                         self.proposal = None;
@@ -2723,6 +3056,12 @@ impl App {
     }
 
     pub fn mouse(&mut self, event: MouseEvent) {
+        self.save_active_tab();
+        self.mouse_inner(event);
+        self.save_active_tab();
+    }
+
+    fn mouse_inner(&mut self, event: MouseEvent) {
         if self.live.question.is_some() && self.pending.is_none() && self.save_prompt.is_none() {
             self.question_mouse(event);
             return;
@@ -2776,6 +3115,29 @@ impl App {
         }
         let x = event.column;
         let y = event.row;
+        if matches!(event.kind, MouseEventKind::Down(MouseButton::Left))
+            && self.tab_area.contains((x, y).into())
+        {
+            let mut cursor = self.tab_area.x;
+            for (index, tab) in self.tabs.iter().enumerate() {
+                let title = tab_title_for_mouse(tab);
+                let width = unicode_width::UnicodeWidthStr::width(title.as_str()).min(32) as u16;
+                if x >= cursor && x < cursor.saturating_add(width) {
+                    let close_start = cursor.saturating_add(width).saturating_sub(2);
+                    if x >= close_start {
+                        self.request_close_tab(index);
+                    } else {
+                        self.activate_tab(index);
+                    }
+                    return;
+                }
+                cursor = cursor.saturating_add(width);
+            }
+            if x >= cursor {
+                self.add_tab();
+            }
+            return;
+        }
         if self.explorer.is_none()
             && self.chat_area.contains((x, y).into())
             && matches!(
@@ -3626,6 +3988,49 @@ mod tests {
     }
 
     #[test]
+    fn keys_command_lists_action_descriptions_and_profile_tables() {
+        let mut app = app();
+        app.command("/keys").unwrap();
+        let text = app
+            .messages
+            .last()
+            .map(|message| message.text.as_str())
+            .unwrap_or("");
+        assert!(text.contains("## Global and tab bindings"));
+        assert!(text.contains("## Chat bindings"));
+        assert!(text.contains("## Resolved editor profile: vscode"));
+        assert!(text.contains("## Available YAML actions"));
+        for action in [
+            "left",
+            "right",
+            "up",
+            "down",
+            "home",
+            "end",
+            "delete",
+            "backspace",
+            "kill_line",
+            "bold",
+            "italic",
+            "bold_or_left",
+            "italic_or_kill_line",
+            "mark",
+            "select_all",
+            "cut",
+            "copy",
+            "paste",
+            "undo",
+            "redo",
+            "none",
+        ] {
+            assert!(
+                text.contains(&format!("`{action}`")),
+                "missing action: {action}"
+            );
+        }
+    }
+
+    #[test]
     fn version_command_completes_and_displays_package_version_without_editing() {
         let mut a = app();
         a.document.insert("界 draft");
@@ -3743,6 +4148,138 @@ mod tests {
         assert_eq!(a.status, "Usage: /cd <path>");
         assert_eq!(a.composer.trim(), "/cd");
         assert!(!a.messages.iter().any(|message| message.role == "you"));
+    }
+
+    #[test]
+    fn tabs_next_previous_and_previous_active_wrap_and_restore_documents() {
+        let mut app = app();
+        app.tabs.push(Tab::new(Document::default()));
+        app.tabs.push(Tab::new(Document::default()));
+        app.document.text = "first".into();
+        app.save_active_tab();
+
+        app.activate_next_tab();
+        app.document.text = "second".into();
+        app.save_active_tab();
+        app.activate_next_tab();
+        app.document.text = "third".into();
+
+        app.activate_next_tab();
+        assert_eq!(app.active_tab, 0);
+        app.activate_previous_tab();
+        assert_eq!(app.active_tab, 2);
+
+        app.activate_previous_active_tab();
+        assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn alt_numbers_previous_tab_and_tab_commands() {
+        let mut app = app();
+        app.tabs.push(Tab::new(Document::default()));
+        app.tabs.push(Tab::new(Document::default()));
+
+        app.key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 2);
+        app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 0);
+        app.key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 2);
+        app.key(KeyEvent::new(KeyCode::Char('9'), KeyModifiers::ALT));
+        assert_eq!(app.active_tab, 2);
+
+        app.command("/tab 1").unwrap();
+        assert_eq!(app.active_tab, 0);
+        app.command("/tab next").unwrap();
+        assert_eq!(app.active_tab, 1);
+        app.command("/tab prev").unwrap();
+        assert_eq!(app.active_tab, 0);
+        app.command("/tab last").unwrap();
+        assert_eq!(app.active_tab, 2);
+        app.command("/tab back").unwrap();
+        assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn tab_close_mouse_and_last_tab_reset() {
+        let mut app = app();
+        app.document.insert("dirty");
+        app.save_active_tab();
+        app.request_close_tab(0);
+        assert!(app.pending.is_some());
+
+        app.confirm_choice(1);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(!app.document.dirty());
+
+        app.request_close_tab(0);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.document.text, "");
+    }
+
+    #[test]
+    fn tab_mouse_title_and_plus_controls() {
+        let mut app = app();
+        app.tab_area = Rect::new(0, 0, 80, 1);
+        app.tabs.push(Tab::new(Document::default()));
+
+        let first_width =
+            unicode_width::UnicodeWidthStr::width(tab_title_for_mouse(&app.tabs[0]).as_str())
+                as u16;
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: first_width,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.active_tab, 1);
+
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 79,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.tabs.len(), 3);
+    }
+
+    #[test]
+    fn active_tab_dirty_marker_updates_immediately() {
+        let mut app = app();
+        assert!(!app.tabs[0].document.dirty());
+
+        app.document.insert("unsaved");
+        app.save_active_tab();
+        assert!(app.tabs[0].document.dirty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("draft.md");
+        app.document.save(Some(&path)).unwrap();
+        app.save_active_tab();
+        assert!(!app.tabs[0].document.dirty());
+    }
+
+    #[test]
+    fn ctrl_tab_key_dispatches_next_and_previous() {
+        let mut app = app();
+        app.tabs.push(Tab::new(Document::default()));
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL));
+        assert_eq!(app.active_tab, 1);
+        app.key(KeyEvent::new(
+            KeyCode::Tab,
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ));
+        assert_eq!(app.active_tab, 0);
+
+        app.key(KeyEvent::new(KeyCode::Char('\t'), KeyModifiers::CONTROL));
+        assert_eq!(app.active_tab, 1);
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::CONTROL));
+        assert_eq!(app.active_tab, 0);
+
+        app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL));
+        assert_eq!(app.active_tab, 1);
+        app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::CONTROL));
+        assert_eq!(app.active_tab, 0);
     }
 
     #[test]

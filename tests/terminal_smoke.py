@@ -20,6 +20,15 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "target" / "debug" / "qued"
+DISAMBIGUATE_ESCAPE_CODES = 0b0001
+
+
+def has_disambiguate_escape_codes(output):
+    """Check the Kitty keyboard protocol bitmask, not one exact flag combination."""
+    return any(
+        int(match.group(1)) & DISAMBIGUATE_ESCAPE_CODES
+        for match in re.finditer(rb"\x1b\[>(\d+)u", output)
+    )
 
 
 class TerminalApp:
@@ -44,9 +53,16 @@ class TerminalApp:
         self.screen_row = self.screen_col = 0
         self.screen_pending = ""
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.wait_for(backend)
-        if b"\x1b[>1u" not in self.output:
-            raise AssertionError("Editor did not enable enhanced keyboard reporting")
+        try:
+            self.wait_for(backend)
+            if not has_disambiguate_escape_codes(self.output):
+                raise AssertionError(
+                    "Editor did not enable enhanced keyboard reporting "
+                    "(DISAMBIGUATE_ESCAPE_CODES flag missing)"
+                )
+        except BaseException:
+            self.close()
+            raise
         # Most legacy workflows begin by editing a document. Startup itself now
         # focuses the agent panel; keep those tests explicit about their setup.
         if start_in_editor:
@@ -127,6 +143,18 @@ class TerminalApp:
             self.process.wait()
         os.close(self.master)
         os.close(self.slave)
+
+
+class KeyboardEnhancementTests(unittest.TestCase):
+    def test_disambiguation_flag_accepts_any_valid_flag_combination(self):
+        for flags in (1, 3, 7, 9):
+            with self.subTest(flags=flags):
+                self.assertTrue(has_disambiguate_escape_codes(f"\x1b[>{flags}u".encode()))
+
+    def test_disambiguation_flag_rejects_missing_or_unrelated_flags(self):
+        for output in (b"", b"\x1b[>2u", b"\x1b[?1u", b"\x1b[>0u"):
+            with self.subTest(output=output):
+                self.assertFalse(has_disambiguate_escape_codes(output))
 
 
 class SmokeTests(unittest.TestCase):
@@ -319,7 +347,7 @@ class SmokeTests(unittest.TestCase):
             visible = "\n".join("".join(row) for row in app.screen)
             self.assertNotIn("you:", visible)
             self.assertNotIn("/mode agent", visible)
-            self.assertNotIn("draft.md", "".join(app.screen[0]))
+            self.assertIn("draft.md ×", "".join(app.screen[0]))
             self.assertEqual("".join(app.screen[-2]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
             app.send(b"/models ollama::remembered\r", b"Model selected and remembered")
             saved = (config / "qued/config.yaml").read_text()
@@ -580,10 +608,12 @@ class LiveSmokeTests(unittest.TestCase):
             doc, provider, app = self.launch_edit_fixture(directory, responses, mode="chat")
             self.addCleanup(gate.set)
             app.send(b"Ask me about the tone.\r", b"Question 1 of 1")
-            app.send(b"1", b"Thinking...")
+            app.send(b"1")
+            app.wait_for(b"Intro before question.")
             visible = "\n".join("".join(row) for row in app.screen)
             self.assertLess(visible.index("Which tone?"), visible.index("Formal"))
             self.assertLess(visible.index("Formal"), visible.index("Thinking..."))
+            self.assertIn("Intro before question.", visible)
             self.assertLess(visible.index("Thinking..."), visible.index("Intro before question."))
             gate.set()
             app.wait_for(b"Agent finished")
@@ -907,7 +937,7 @@ class LiveSmokeTests(unittest.TestCase):
             doc.write_text("")
             app = TerminalApp(doc, root / "config")
             self.addCleanup(app.close)
-            app.send(b"signal-safe text\t/keys\r", b"Profile:")
+            app.send(b"signal-safe text\t/version\r", b"qued")
             app.process.terminate()
             app.finish()
             self.assertEqual(doc.read_text(), "")

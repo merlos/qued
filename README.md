@@ -83,6 +83,7 @@ entering the UI. `qued --help` shows CLI options.
   While selecting, Up/Down extends to logical line boundaries.
   **Ctrl+B** bolds selected text; **Ctrl+K** italicizes it using Markdown markers.
 - **Tab** switches panes. **Ctrl+S** saves; **Ctrl+Q** exits safely.
+- **Ctrl+Tab / Ctrl+Shift+Tab** selects the next/previous document tab; **Ctrl+PageDown / Ctrl+PageUp** are portable fallbacks. **Alt+1–Alt+8** selects a numbered tab, **Alt+9** the last tab, and **Alt+0** the previously active tab. Click a tab title to select it, **×** to close it, or **+** to create a new unnamed tab. `/tab close [number]` provides a command fallback.
 - In chat, **Enter** submits and **Ctrl+J** inserts a newline. Shift+Enter also
   works if your terminal reports it distinctly.
 - **Ctrl+A / Ctrl+E** move to line start/end. Without an editor selection,
