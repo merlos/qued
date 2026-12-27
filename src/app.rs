@@ -784,19 +784,20 @@ impl App {
             self.activate_previous_tab();
             return;
         }
-        if alt && let KeyCode::Char(c) = key.code {
-            if let Some(digit) = c.to_digit(10) {
-                match digit {
-                    0 => self.activate_previous_active_tab(),
-                    1..=8 => self.activate_tab(digit as usize - 1),
-                    9 => {
-                        let index = self.tabs.len().saturating_sub(1);
-                        self.activate_tab(index);
-                    }
-                    _ => {}
+        if alt
+            && let KeyCode::Char(c) = key.code
+            && let Some(digit) = c.to_digit(10)
+        {
+            match digit {
+                0 => self.activate_previous_active_tab(),
+                1..=8 => self.activate_tab(digit as usize - 1),
+                9 => {
+                    let index = self.tabs.len().saturating_sub(1);
+                    self.activate_tab(index);
                 }
-                return;
+                _ => {}
             }
+            return;
         }
         if ctrl && key.code == KeyCode::Char('t') {
             self.add_tab();
