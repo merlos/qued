@@ -21,6 +21,10 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             archive: tar.gz
+          - label: Linux ARM64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            archive: tar.gz
           - label: Windows x86-64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -123,6 +127,13 @@ jobs:
           pattern: qued-*
           path: dist
           merge-multiple: true
+
+      - name: Generate caur Arch source bundle
+        run: >-
+          python3 scripts/release.py arch-source
+          --version "${GITHUB_REF_NAME#v}"
+          --directory dist
+          --output dist
 
       - name: Generate checksums
         run: python3 scripts/release.py checksums --directory dist
