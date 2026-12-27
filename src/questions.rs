@@ -14,135 +14,6 @@ pub struct QuestionRequest {
     pub questions: Vec<Question>,
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    pub(crate) fn request(count: usize) -> QuestionRequest {
-        QuestionRequest {
-            questions: (0..count)
-                .map(|index| Question {
-                    question: format!("Question {}?", index + 1),
-                    header: String::new(),
-                    options: vec![
-                        OptionItem {
-                            label: "First".into(),
-                            description: "Option one".into(),
-                        },
-                        OptionItem {
-                            label: "Second".into(),
-                            description: String::new(),
-                        },
-                    ],
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn batches_wait_for_confirmation_and_answers_can_be_revised() {
-        let mut state = Questionnaire::new(request(2)).unwrap();
-        assert!(state.act(Action::Confirm).is_none());
-        assert!(state.error.is_some());
-        assert!(state.act(Action::Next).is_none());
-        assert_eq!(state.page, Page::Question(0));
-        assert!(state.act(Action::Pick(0)).is_none());
-        assert_eq!(state.page, Page::Question(1));
-        assert!(state.act(Action::Pick(1)).is_none());
-        assert_eq!(state.page, Page::Summary);
-        assert!(state.act(Action::Edit(0)).is_none());
-        assert!(state.act(Action::Pick(1)).is_none());
-        assert!(state.act(Action::Next).is_none());
-        let answers = state.act(Action::Confirm).unwrap();
-        assert_eq!(answers.len(), 2);
-        assert_eq!(answers[0].answer, "Second");
-        assert_eq!(answers[0].option_index, Some(1));
-        assert_eq!(answers[1].question_index, 1);
-    }
-
-    #[test]
-    fn custom_drafts_survive_back_forward_and_switching_to_suggested_answers() {
-        let mut state = Questionnaire::new(request(2)).unwrap();
-        state.act(Action::Pick(2));
-        state.insert("界e\u{301}👩‍💻\nSecond line");
-        state.act(Action::Next);
-        state.act(Action::Previous);
-        assert!(state.editing);
-        assert_eq!(state.input().unwrap().text, "界e\u{301}👩‍💻\nSecond line");
-        state.act(Action::Pick(0));
-        state.act(Action::Previous);
-        assert!(!state.editing);
-        state.act(Action::Pick(2));
-        assert!(state.editing);
-        state.act(Action::Next);
-        state.act(Action::Pick(0));
-        let answers = state.act(Action::Confirm).unwrap();
-        assert_eq!(answers[0].option_index, None);
-        assert_eq!(answers[0].answer, "界e\u{301}👩‍💻\nSecond line");
-    }
-
-    #[test]
-    fn single_questions_submit_directly_and_open_questions_always_have_other() {
-        let mut state = Questionnaire::new(request(1)).unwrap();
-        assert_eq!(state.act(Action::Pick(1)).unwrap()[0].answer, "Second");
-        let mut open = request(1);
-        open.questions[0].options.clear();
-        let mut state = Questionnaire::new(open).unwrap();
-        assert_eq!(state.actions()[0], Action::Pick(0));
-        assert!(state.act(Action::Pick(0)).is_none());
-        assert!(state.editing);
-        assert!(state.act(Action::Next).is_none());
-        state.insert("Custom answer");
-        assert_eq!(state.act(Action::Next).unwrap()[0].answer, "Custom answer");
-    }
-
-    #[test]
-    fn answer_size_selection_replacement_and_controls_are_bounded() {
-        let mut state = Questionnaire::new(request(1)).unwrap();
-        state.act(Action::Pick(2));
-        state.insert(&"x".repeat(MAX_ANSWER_BYTES + 1));
-        assert!(state.input().unwrap().text.is_empty());
-        assert!(state.error.is_some());
-        state.insert(&"x".repeat(MAX_ANSWER_BYTES));
-        let input = state.input_mut().unwrap();
-        input.move_to(0, false);
-        input.move_to(input.text.len(), true);
-        state.insert("é\r\n界\0");
-        assert_eq!(state.input().unwrap().text, "é\n界");
-        assert_eq!(state.act(Action::Next).unwrap()[0].answer, "é\n界");
-    }
-
-    #[test]
-    fn validates_counts_duplicates_text_and_unknown_arguments() {
-        assert!(Questionnaire::new(request(0)).is_err());
-        assert!(Questionnaire::new(request(MAX_QUESTIONS + 1)).is_err());
-        let mut req = request(1);
-        let options = req.questions[0].options.clone();
-        req.questions[0].options.extend(options);
-        assert!(req.validate().is_err());
-        let mut req = request(1);
-        req.questions[0].options[1].label = "first".into();
-        assert!(req.validate().is_err());
-        for text in ["", "   ", "Bad\x1bquestion"] {
-            let mut req = request(1);
-            req.questions[0].question = text.into();
-            assert!(req.validate().is_err());
-        }
-        assert!(
-            serde_json::from_value::<QuestionRequest>(json!({"questions":[], "unexpected":true}))
-                .is_err()
-        );
-        let mut req = request(MAX_QUESTIONS);
-        for question in &mut req.questions {
-            question.options.push(OptionItem {
-                label: "Third".into(),
-                description: String::new(),
-            });
-        }
-        assert!(req.validate().is_ok());
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
@@ -452,5 +323,134 @@ impl Questionnaire {
         (0..self.drafts.len())
             .map(|index| self.answer(index))
             .collect()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn request(count: usize) -> QuestionRequest {
+        QuestionRequest {
+            questions: (0..count)
+                .map(|index| Question {
+                    question: format!("Question {}?", index + 1),
+                    header: String::new(),
+                    options: vec![
+                        OptionItem {
+                            label: "First".into(),
+                            description: "Option one".into(),
+                        },
+                        OptionItem {
+                            label: "Second".into(),
+                            description: String::new(),
+                        },
+                    ],
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn batches_wait_for_confirmation_and_answers_can_be_revised() {
+        let mut state = Questionnaire::new(request(2)).unwrap();
+        assert!(state.act(Action::Confirm).is_none());
+        assert!(state.error.is_some());
+        assert!(state.act(Action::Next).is_none());
+        assert_eq!(state.page, Page::Question(0));
+        assert!(state.act(Action::Pick(0)).is_none());
+        assert_eq!(state.page, Page::Question(1));
+        assert!(state.act(Action::Pick(1)).is_none());
+        assert_eq!(state.page, Page::Summary);
+        assert!(state.act(Action::Edit(0)).is_none());
+        assert!(state.act(Action::Pick(1)).is_none());
+        assert!(state.act(Action::Next).is_none());
+        let answers = state.act(Action::Confirm).unwrap();
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[0].answer, "Second");
+        assert_eq!(answers[0].option_index, Some(1));
+        assert_eq!(answers[1].question_index, 1);
+    }
+
+    #[test]
+    fn custom_drafts_survive_back_forward_and_switching_to_suggested_answers() {
+        let mut state = Questionnaire::new(request(2)).unwrap();
+        state.act(Action::Pick(2));
+        state.insert("界e\u{301}👩‍💻\nSecond line");
+        state.act(Action::Next);
+        state.act(Action::Previous);
+        assert!(state.editing);
+        assert_eq!(state.input().unwrap().text, "界e\u{301}👩‍💻\nSecond line");
+        state.act(Action::Pick(0));
+        state.act(Action::Previous);
+        assert!(!state.editing);
+        state.act(Action::Pick(2));
+        assert!(state.editing);
+        state.act(Action::Next);
+        state.act(Action::Pick(0));
+        let answers = state.act(Action::Confirm).unwrap();
+        assert_eq!(answers[0].option_index, None);
+        assert_eq!(answers[0].answer, "界e\u{301}👩‍💻\nSecond line");
+    }
+
+    #[test]
+    fn single_questions_submit_directly_and_open_questions_always_have_other() {
+        let mut state = Questionnaire::new(request(1)).unwrap();
+        assert_eq!(state.act(Action::Pick(1)).unwrap()[0].answer, "Second");
+        let mut open = request(1);
+        open.questions[0].options.clear();
+        let mut state = Questionnaire::new(open).unwrap();
+        assert_eq!(state.actions()[0], Action::Pick(0));
+        assert!(state.act(Action::Pick(0)).is_none());
+        assert!(state.editing);
+        assert!(state.act(Action::Next).is_none());
+        state.insert("Custom answer");
+        assert_eq!(state.act(Action::Next).unwrap()[0].answer, "Custom answer");
+    }
+
+    #[test]
+    fn answer_size_selection_replacement_and_controls_are_bounded() {
+        let mut state = Questionnaire::new(request(1)).unwrap();
+        state.act(Action::Pick(2));
+        state.insert(&"x".repeat(MAX_ANSWER_BYTES + 1));
+        assert!(state.input().unwrap().text.is_empty());
+        assert!(state.error.is_some());
+        state.insert(&"x".repeat(MAX_ANSWER_BYTES));
+        let input = state.input_mut().unwrap();
+        input.move_to(0, false);
+        input.move_to(input.text.len(), true);
+        state.insert("é\r\n界\0");
+        assert_eq!(state.input().unwrap().text, "é\n界");
+        assert_eq!(state.act(Action::Next).unwrap()[0].answer, "é\n界");
+    }
+
+    #[test]
+    fn validates_counts_duplicates_text_and_unknown_arguments() {
+        assert!(Questionnaire::new(request(0)).is_err());
+        assert!(Questionnaire::new(request(MAX_QUESTIONS + 1)).is_err());
+        let mut req = request(1);
+        let options = req.questions[0].options.clone();
+        req.questions[0].options.extend(options);
+        assert!(req.validate().is_err());
+        let mut req = request(1);
+        req.questions[0].options[1].label = "first".into();
+        assert!(req.validate().is_err());
+        for text in ["", "   ", "Bad\x1bquestion"] {
+            let mut req = request(1);
+            req.questions[0].question = text.into();
+            assert!(req.validate().is_err());
+        }
+        assert!(
+            serde_json::from_value::<QuestionRequest>(json!({"questions":[], "unexpected":true}))
+                .is_err()
+        );
+        let mut req = request(MAX_QUESTIONS);
+        for question in &mut req.questions {
+            question.options.push(OptionItem {
+                label: "Third".into(),
+                description: String::new(),
+            });
+        }
+        assert!(req.validate().is_ok());
     }
 }
