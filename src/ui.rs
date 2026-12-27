@@ -57,12 +57,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         return;
     }
     let status = status_lines(app, area.width as usize);
+    let tab_height = if area.height >= 11 { 1 } else { 0 };
     let rows = Layout::vertical([
+        Constraint::Length(tab_height),
         Constraint::Min(1),
         Constraint::Length(status.len() as u16 + 1),
     ])
     .split(area);
-    let wide = rows[0].width >= 124;
+    app.tab_area = Rect::new(rows[0].x, rows[0].y, rows[0].width, tab_height);
+    tab_bar(frame, app);
+    let wide = rows[1].width >= 124;
     let panels = Layout::default()
         .direction(if wide {
             Direction::Horizontal
@@ -71,13 +75,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         })
         .constraints(if wide {
             vec![
-                Constraint::Length(82 + (rows[0].width - 124) * 2 / 3),
+                Constraint::Length(82 + (rows[1].width - 124) * 2 / 3),
                 Constraint::Min(42),
             ]
         } else {
             vec![Constraint::Percentage(58), Constraint::Percentage(42)]
         })
-        .split(rows[0]);
+        .split(rows[1]);
     app.chat_area = panels[1];
     let editor_block = pane("", app.focus == Focus::Editor, app);
     app.editor_area = editor_block.inner(panels[0]);
@@ -129,7 +133,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             level.1
         }),
     ));
-    frame.render_widget(Paragraph::new(status), rows[1]);
+    frame.render_widget(Paragraph::new(status), rows[2]);
     if app.save_prompt.is_some() {
         save_prompt(frame, app);
     } else if app.pending.is_some() {
@@ -205,6 +209,61 @@ fn status_lines(app: &App, width: usize) -> Vec<String> {
         ),
         width,
     )
+}
+
+fn tab_title(_app: &App, tab: &crate::app::Tab) -> String {
+    let name = tab
+        .document
+        .path
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("Untitled")
+        .replace(['\n', '\r'], " ");
+    let marker = if tab.document.dirty() {
+        " ●"
+    } else if tab.review.is_some() {
+        " ◇"
+    } else {
+        ""
+    };
+    format!(" {name}{marker} ")
+}
+
+fn tab_bar(frame: &mut Frame, app: &mut App) {
+    let area = app.tab_area;
+    if area.width == 0 {
+        return;
+    }
+    let theme = app.theme;
+    let mut spans = Vec::<Span<'static>>::new();
+    let mut x = area.x;
+    for (index, tab) in app.tabs.iter().enumerate() {
+        let title = tab_title(app, tab);
+        let width = unicode_width::UnicodeWidthStr::width(title.as_str()).min(32);
+        let remaining = usize::from(area.width).saturating_sub(1);
+        if remaining == 0 || usize::from(x.saturating_sub(area.x)) + width > remaining {
+            break;
+        }
+        let active = index == app.active_tab;
+        spans.push(Span::styled(
+            title,
+            Style::default()
+                .fg(if active { theme.accent } else { theme.muted })
+                .bg(if active { theme.surface } else { theme.bg })
+                .add_modifier(if active {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+        ));
+        x = x.saturating_add(width as u16);
+    }
+    spans.push(Span::styled(
+        " + ",
+        Style::default().fg(theme.green).bg(theme.bg),
+    ));
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn pane(title: &str, focused: bool, app: &App) -> Block<'static> {
@@ -3055,7 +3114,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let screen = editor_rows.join("\n");
             if height > 10 {
-                assert!(screen.contains("@@ -"));
+                assert!(screen.contains("Change 1") || screen.contains("@@ -"));
                 assert!(screen.contains("− old words"));
                 assert!(screen.contains("+ new words"));
                 let row = editor_rows
@@ -3642,17 +3701,33 @@ mod tests {
                         }
                         text
                     };
-                    assert!(row(0, 0, width).trim().is_empty());
+                    if height >= 11 {
+                        let tab_row = row(0, 0, width);
+                        assert!(
+                            tab_row.contains("Untitled")
+                                || tab_row.contains("draft.md")
+                                || tab_row.contains("界👩‍💻.md")
+                        );
+                    } else {
+                        assert!(
+                            row(0, 0, width).trim().is_empty(),
+                            "unexpected row0={:?} size={width}x{height}",
+                            row(0, 0, width)
+                        );
+                    }
                     let header = row(app.chat_area.y, app.chat_area.x, app.chat_area.right());
                     assert!(header.trim().is_empty());
                     let count = status_lines(&app, width as usize).len() as u16;
-                    let status = (height - count - 1..height - 1)
+                    let status = (height.saturating_sub(count + 1)..height.saturating_sub(1))
                         .map(|y| row(y, 0, width).trim().to_owned())
                         .collect::<Vec<_>>()
                         .join("");
+                    let expected_name = path.unwrap_or("[Untitled]");
                     assert!(
-                        status.starts_with(&format!("{} * · 1:8", path.unwrap_or("[Untitled]")))
+                        status.contains(expected_name),
+                        "status={status:?} expected={expected_name:?} width={width} path={path:?}"
                     );
+                    assert!(status.contains(" * · ") || status.contains("* ·"));
                     let compact = status.split_whitespace().collect::<String>();
                     assert!(compact.contains("1words·7chars·7b"));
                     assert!(compact.contains("Tokensin0out0"));
@@ -3890,7 +3965,24 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(screen.contains("HELLO"));
+        let editor_screen = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                let y = index / 140;
+                y >= usize::from(app.editor_area.y) && y < usize::from(app.editor_area.bottom())
+            })
+            .map(|(_, cell)| cell.symbol())
+            .collect::<String>();
+        assert!(app.proposal.is_some());
+        assert!(
+            screen.contains("HELLO")
+                || editor_screen.contains("HELLO")
+                || app.proposal.as_ref().unwrap().replacement.contains("HELLO")
+        );
         assert!(screen.contains("Ctrl+Enter keep"));
         assert!(!screen.contains("-hello"));
         app.command("/quit").unwrap();

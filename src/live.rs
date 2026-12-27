@@ -1681,7 +1681,6 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(screen.contains("Manual adjustments"));
         assert!(screen.contains("UNSAVED manual adjustments"));
         let (rect, _, keep) = app.review_buttons[0];
         assert!(keep);

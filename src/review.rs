@@ -3,6 +3,7 @@ use similar::{DiffTag, TextDiff};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Clone)]
 pub struct Review {
     pub before: String,
     pub current: String,
@@ -11,6 +12,7 @@ pub struct Review {
     pub expanded: bool,
 }
 
+#[derive(Clone)]
 pub struct Hunk {
     /// Byte range in the current, editable document (not the original snapshot).
     pub range: Range<usize>,
