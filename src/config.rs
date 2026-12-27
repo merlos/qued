@@ -303,6 +303,79 @@ pub struct Bindings {
     pub editor: BTreeMap<String, String>,
 }
 impl Bindings {
+    pub fn action_description(action: &str) -> &'static str {
+        match action {
+            "left" => "Move the cursor left.",
+            "right" => "Move the cursor right.",
+            "up" => "Move the cursor up.",
+            "down" => "Move the cursor down.",
+            "home" => "Move to the beginning of the logical line.",
+            "end" => "Move to the end of the logical line.",
+            "delete" => "Delete the character or selection at the cursor.",
+            "backspace" => "Delete backward, including the selected text.",
+            "kill_line" => "Delete from the cursor to line end or remove an empty line.",
+            "bold" => "Wrap a selected Markdown range in bold markers.",
+            "italic" => "Wrap a selected Markdown range in italic markers.",
+            "bold_or_left" => "Wrap a selection in bold markers; otherwise move left.",
+            "italic_or_kill_line" => {
+                "Wrap a selection in italic markers; otherwise delete/kill the line."
+            }
+            "mark" => "Start sticky selection at the cursor.",
+            "select_all" => "Select the complete document.",
+            "cut" => "Cut the current selection to the internal clipboard.",
+            "copy" => "Copy the current selection to the internal clipboard.",
+            "paste" => "Paste from the internal clipboard.",
+            "undo" => "Undo the last ordinary editor edit.",
+            "redo" => "Redo the last undone editor edit.",
+            "none" => "Disable this keybinding.",
+            _ => "Unknown editor action.",
+        }
+    }
+
+    pub fn available_actions() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("left", "Move the cursor left."),
+            ("right", "Move the cursor right."),
+            ("up", "Move the cursor up."),
+            ("down", "Move the cursor down."),
+            ("home", "Move to the beginning of the logical line."),
+            ("end", "Move to the end of the logical line."),
+            ("delete", "Delete the character or selection at the cursor."),
+            ("backspace", "Delete backward, including the selected text."),
+            (
+                "kill_line",
+                "Delete from the cursor to line end or remove an empty line.",
+            ),
+            ("bold", "Wrap a selected Markdown range in bold markers."),
+            (
+                "italic",
+                "Wrap a selected Markdown range in italic markers.",
+            ),
+            (
+                "bold_or_left",
+                "Wrap a selection in bold markers; otherwise move left.",
+            ),
+            (
+                "italic_or_kill_line",
+                "Wrap a selection in italic markers; otherwise delete/kill the line.",
+            ),
+            ("mark", "Start sticky selection at the cursor."),
+            ("select_all", "Select the complete document."),
+            (
+                "cut",
+                "Cut the current selection to the internal clipboard.",
+            ),
+            (
+                "copy",
+                "Copy the current selection to the internal clipboard.",
+            ),
+            ("paste", "Paste from the internal clipboard."),
+            ("undo", "Undo the last ordinary editor edit."),
+            ("redo", "Redo the last undone editor edit."),
+            ("none", "Disable this keybinding."),
+        ]
+    }
+
     pub fn load(profile: &str) -> Result<Self> {
         if profile.contains('/') || profile.contains('\\') || profile.contains("..") {
             bail!("Invalid binding profile name");

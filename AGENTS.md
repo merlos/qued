@@ -104,3 +104,10 @@ Each feature change must update related tests, the implemented/planned status in
 `MASTER.md`, and the corresponding user documentation in `docs/`. Update
 `Masterplan.md` when architecture or milestone scope changes. Keep README links
 and limitations accurate. Update this file when module boundaries or conventions change.
+
+For keybinding changes, keep all surfaces synchronized in the same change:
+- `docs/configuration.md`: action/description table, VS Code/Emacs profile tables,
+  and global/pane/chat/tab/mouse bindings.
+- `/keys` in `src/app.rs`: global, chat, resolved-profile, and available-YAML-action tables.
+- `src/config.rs`: the action names, validator, and action descriptions must agree.
+Add regression tests for resolved bindings and `/keys` output.

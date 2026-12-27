@@ -1683,11 +1683,25 @@ impl App {
             }
             "/keys" => {
                 let mut text = format!(
-                    "Profile: {}\nGlobal: Tab focus; Shift+Tab next agent/mode; Ctrl+G next mode; Ctrl+S save; Ctrl+Q quit\nChat: Enter submit; Ctrl+J newline; Tab complete; Ctrl+A/E line start/end; Ctrl+K delete to line end; Shift+arrows select prompt; Ctrl+Shift+A selects all in prompt/clicked message; drag message text to select and copy\nEditor: arrows, Shift+arrows select, Home/End, PgUp/PgDown\nCopy/cut/paste bindings also work in the prompt; messages are read-only. Shortcuts use an internal clipboard; terminal paste is supported.\n",
+                    "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
+                    self.config.keybindings,
                     self.config.keybindings
                 );
-                for (key, action) in &self.bindings.editor {
-                    text.push_str(&format!("{key}: {action}\n"));
+                let mut resolved = self.bindings.editor.iter().collect::<Vec<_>>();
+                resolved.sort_by(|(left_key, left_action), (right_key, right_action)| {
+                    left_action.cmp(right_action).then_with(|| left_key.cmp(right_key))
+                });
+                for (key, action) in resolved {
+                    text.push_str(&format!(
+                        "| `{}` | `{}` | {} |\n",
+                        action,
+                        key,
+                        Bindings::action_description(action)
+                    ));
+                }
+                text.push_str("\n## Available YAML actions\n| Action | Description |\n|---|---|\n");
+                for (action, description) in Bindings::available_actions() {
+                    text.push_str(&format!("| `{action}` | {description} |\n"));
                 }
                 self.message("keys", text);
             }
@@ -3970,6 +3984,49 @@ mod tests {
         assert!(a.composer.is_empty());
         assert!(a.prompt_history_index.is_none());
         assert_eq!(a.prompt_history.last().unwrap(), "original prompt");
+    }
+
+    #[test]
+    fn keys_command_lists_action_descriptions_and_profile_tables() {
+        let mut app = app();
+        app.command("/keys").unwrap();
+        let text = app
+            .messages
+            .last()
+            .map(|message| message.text.as_str())
+            .unwrap_or("");
+        assert!(text.contains("## Global and tab bindings"));
+        assert!(text.contains("## Chat bindings"));
+        assert!(text.contains("## Resolved editor profile: vscode"));
+        assert!(text.contains("## Available YAML actions"));
+        for action in [
+            "left",
+            "right",
+            "up",
+            "down",
+            "home",
+            "end",
+            "delete",
+            "backspace",
+            "kill_line",
+            "bold",
+            "italic",
+            "bold_or_left",
+            "italic_or_kill_line",
+            "mark",
+            "select_all",
+            "cut",
+            "copy",
+            "paste",
+            "undo",
+            "redo",
+            "none",
+        ] {
+            assert!(
+                text.contains(&format!("`{action}`")),
+                "missing action: {action}"
+            );
+        }
     }
 
     #[test]
