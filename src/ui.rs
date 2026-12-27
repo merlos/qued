@@ -227,7 +227,7 @@ fn tab_title(_app: &App, tab: &crate::app::Tab) -> String {
     } else {
         ""
     };
-    format!(" {name}{marker} ")
+    format!(" {name}{marker} × ")
 }
 
 fn tab_bar(frame: &mut Frame, app: &mut App) {
@@ -1913,14 +1913,24 @@ fn confirmation(frame: &mut Frame, app: &mut App) {
     );
     app.popup_choice_start = 0;
     let question = match app.pending.as_ref() {
-        Some(Pending::Quit) => "Leave Qued? Unsaved or pending work will be affected.",
+        Some(Pending::Quit) => "Leave Qued? Unsaved or pending work will be affected.".into(),
         Some(Pending::Open(_)) => {
-            "Open another document? Unsaved or pending work will be affected."
+            "Open another document? Unsaved or pending work will be affected.".into()
         }
         Some(Pending::Recover(_)) => {
-            "Restore this recovery? Unsaved or pending work will be affected."
+            "Restore this recovery? Unsaved or pending work will be affected.".into()
         }
-        None => "Continue? Unsaved or pending work will be affected.",
+        Some(Pending::CloseTab(index)) => {
+            let name = app
+                .tabs
+                .get(*index)
+                .and_then(|tab| tab.document.path.as_ref())
+                .and_then(|path| path.file_name())
+                .and_then(|name| name.to_str())
+                .unwrap_or("Untitled");
+            format!("Close {name}? Unsaved or pending work will be affected.")
+        }
+        None => "Continue? Unsaved or pending work will be affected.".into(),
     };
     let mut lines = vec![Line::styled(
         question,

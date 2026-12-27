@@ -35,7 +35,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/open", "Open/create: /open <path>"),
     (
         "/tab",
-        "Switch tab: /tab next|prev|last|back|new|<number> (Ctrl+Tab/Ctrl+Shift+Tab)",
+        "Switch tab: /tab next|prev|last|back|new|close [number]|<number> (Ctrl+Tab/Ctrl+Shift+Tab)",
     ),
     ("/keys", "Current keybindings"),
     ("/theme", "Choose mocha or daylight"),
@@ -119,6 +119,7 @@ pub enum Pending {
     Quit,
     Open(PathBuf),
     Recover(String),
+    CloseTab(usize),
 }
 
 fn tab_title_for_mouse(tab: &Tab) -> String {
@@ -136,7 +137,7 @@ fn tab_title_for_mouse(tab: &Tab) -> String {
     } else {
         ""
     };
-    format!(" {name}{marker} ")
+    format!(" {name}{marker} × ")
 }
 
 pub struct Tab {
@@ -437,6 +438,70 @@ impl App {
     pub fn activate_tab(&mut self, index: usize) {
         if index < self.tabs.len() && index != self.active_tab {
             self.restore_tab(index);
+        }
+    }
+
+    pub fn close_tab_now(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.save_active_tab();
+        if self.tabs.len() == 1 {
+            self.tabs[0] = Tab::new(Document::default());
+            self.document = Document::default();
+            self.proposal = None;
+            self.review = None;
+            self.attachment = None;
+            self.active_tab = 0;
+            self.previous_tab = None;
+            self.editor_scroll = 0;
+            self.editor_horizontal = 0;
+            self.follow_editor = true;
+            return;
+        }
+
+        if index == self.active_tab {
+            self.tabs.remove(index);
+            let next = if index < self.tabs.len() {
+                index
+            } else {
+                index - 1
+            };
+            self.active_tab = next;
+            self.previous_tab = Some(next);
+            if let Some(tab) = self.tabs.get(next) {
+                self.document = tab.document.clone();
+                self.proposal = tab.proposal.clone();
+                self.review = tab.review.clone();
+                self.attachment = tab.attachment.clone();
+                self.editor_scroll = tab.editor_scroll;
+                self.editor_horizontal = tab.editor_horizontal;
+                self.follow_editor = tab.follow_editor;
+            }
+        } else {
+            self.tabs.remove(index);
+            if index < self.active_tab {
+                self.active_tab -= 1;
+            }
+        }
+        self.review_view_rows.clear();
+        self.review_row_hunks.clear();
+        self.review_buttons.clear();
+    }
+
+    pub fn request_close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.save_active_tab();
+        let tab_dirty = self.tabs[index].document.dirty()
+            || (index == self.active_tab
+                && (self.proposal.is_some() || self.review.is_some() || self.busy()));
+        if tab_dirty {
+            self.pending = Some(Pending::CloseTab(index));
+            self.popup_selected = 0;
+        } else {
+            self.close_tab_now(index);
         }
     }
 
@@ -1381,6 +1446,13 @@ impl App {
                     }
                     Some("back") => self.activate_previous_active_tab(),
                     Some("new") => self.add_tab(),
+                    Some("close") => {
+                        if let Some(index) = args.get(2).and_then(|value| value.parse::<usize>().ok()) {
+                            self.request_close_tab(index.saturating_sub(1));
+                        } else {
+                            self.request_close_tab(self.active_tab);
+                        }
+                    }
                     Some(index) => {
                         let index = index.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
                         if let Some(index) = index {
@@ -1390,7 +1462,7 @@ impl App {
                                 bail!("Tab index out of range");
                             }
                         } else {
-                            bail!("Usage: /tab next|prev|last|back|new|<number>");
+                            bail!("Usage: /tab next|prev|last|back|new|close [number]|<number>");
                         }
                     }
                     None => self.notify(Level::Info, "Tabs: Ctrl+Tab next · Ctrl+Shift+Tab previous · Alt+0 previous · Alt+1-9 numbers/last"),
@@ -2799,6 +2871,22 @@ impl App {
     fn confirm_choice(&mut self, choice: usize) {
         match choice {
             0 => {
+                if let Some(Pending::CloseTab(index)) = self.pending
+                    && index != self.active_tab
+                    && let Some(tab) = self.tabs.get_mut(index)
+                {
+                    match tab.document.save(None) {
+                        Ok(()) => {
+                            if let Some(p) = self.pending.take() {
+                                self.perform(p);
+                            }
+                        }
+                        Err(e) => {
+                            self.notify(Level::Error, format!("Save failed: {e:#}; Esc cancels"))
+                        }
+                    }
+                    return;
+                }
                 if self.document.path.is_none() {
                     self.save(None);
                 } else {
@@ -2868,6 +2956,7 @@ impl App {
                 }
                 Err(e) => self.notify(Level::Error, format!("Cannot open: {e:#}")),
             },
+            Pending::CloseTab(index) => self.close_tab_now(index),
             Pending::Recover(id) => {
                 let result = self
                     .live
@@ -3019,7 +3108,12 @@ impl App {
                 let title = tab_title_for_mouse(tab);
                 let width = unicode_width::UnicodeWidthStr::width(title.as_str()).min(32) as u16;
                 if x >= cursor && x < cursor.saturating_add(width) {
-                    self.activate_tab(index);
+                    let close_start = cursor.saturating_add(width).saturating_sub(2);
+                    if x >= close_start {
+                        self.request_close_tab(index);
+                    } else {
+                        self.activate_tab(index);
+                    }
                     return;
                 }
                 cursor = cursor.saturating_add(width);
@@ -4046,6 +4140,23 @@ mod tests {
         assert_eq!(app.active_tab, 2);
         app.command("/tab back").unwrap();
         assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn tab_close_mouse_and_last_tab_reset() {
+        let mut app = app();
+        app.document.insert("dirty");
+        app.save_active_tab();
+        app.request_close_tab(0);
+        assert!(app.pending.is_some());
+
+        app.confirm_choice(1);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(!app.document.dirty());
+
+        app.request_close_tab(0);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.document.text, "");
     }
 
     #[test]
