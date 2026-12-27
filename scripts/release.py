@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 from pathlib import Path
+import shutil
 import tarfile
 import tomllib
 import zipfile
@@ -74,6 +75,70 @@ def package(target: str, archive: str, version: str, output: Path) -> Path:
     return destination
 
 
+def arch_source_bundle(version: str, directory: Path, output: Path) -> Path:
+    """Create a caur-compatible source bundle without executing a PKGBUILD."""
+    expected = cargo_version()
+    if version != expected:
+        raise SystemExit(f"requested version {version!r} does not match {expected!r}")
+
+    sources = {
+        "x86_64": f"qued-v{version}-x86_64-unknown-linux-musl.tar.gz",
+        "aarch64": f"qued-v{version}-aarch64-unknown-linux-musl.tar.gz",
+    }
+    if not directory.is_dir():
+        raise SystemExit(f"release directory not found: {directory}")
+
+    checksums = {}
+    for arch, filename in sources.items():
+        archive = directory / filename
+        if not archive.is_file():
+            raise SystemExit(f"release archive not found for {arch}: {archive}")
+        checksums[arch] = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    pkgbuild = f'''pkgname=qued
+pkgver={version}
+pkgrel=1
+pkgdesc="Terminal Markdown and text editor with reviewable assistant edits"
+arch=('x86_64' 'aarch64')
+url="https://github.com/merlos/qued"
+license=('MIT')
+depends=('glibc')
+makedepends=('rust' 'cargo')
+source_x86_64=("https://github.com/merlos/qued/releases/download/v${{pkgver}}/{sources['x86_64']}")
+source_aarch64=("https://github.com/merlos/qued/releases/download/v${{pkgver}}/{sources['aarch64']}")
+sha256sums_x86_64=("{checksums['x86_64']}")
+sha256sums_aarch64=("{checksums['aarch64']}")
+
+package() {{
+  case "$CARCH" in
+    x86_64) target="x86_64-unknown-linux-musl";;
+    aarch64) target="aarch64-unknown-linux-musl";;
+  esac
+  root="$srcdir/qued-v${{pkgver}}-$target"
+
+  install -Dm755 "$root/qued" "$pkgdir/usr/bin/qued"
+  install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$root/docs/user-guide.md" "$pkgdir/usr/share/doc/$pkgname/user-guide.md"
+  install -Dm644 "$root/docs/configuration.md" "$pkgdir/usr/share/doc/$pkgname/configuration.md"
+  install -Dm644 "$root/docs/live-ai.md" "$pkgdir/usr/share/doc/$pkgname/live-ai.md"
+}}
+'''
+
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / f"qued-{version}-arch.src.tar.gz"
+    staging = output / f".qued-arch-src-{version}"
+    if staging.exists():
+        raise SystemExit(f"staging directory already exists: {staging}")
+    staging.mkdir()
+    try:
+        (staging / "PKGBUILD").write_text(pkgbuild, encoding="utf-8", newline="\n")
+        with tarfile.open(destination, "w:gz") as bundle:
+            bundle.add(staging / "PKGBUILD", arcname="PKGBUILD", recursive=False)
+    finally:
+        shutil.rmtree(staging)
+    return destination
+
+
 def checksums(directory: Path) -> Path:
     archives = sorted(
         path
@@ -102,6 +167,10 @@ def main() -> None:
     package_parser.add_argument("--output", type=Path, required=True)
     checksum_parser = commands.add_parser("checksums")
     checksum_parser.add_argument("--directory", type=Path, required=True)
+    arch_parser = commands.add_parser("arch-source")
+    arch_parser.add_argument("--version", required=True)
+    arch_parser.add_argument("--directory", type=Path, required=True)
+    arch_parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
     if args.command == "version":
@@ -109,6 +178,8 @@ def main() -> None:
         print(f"RELEASE_VERSION={version}")
     elif args.command == "package":
         print(package(args.target, args.archive, args.version, args.output))
+    elif args.command == "arch-source":
+        print(arch_source_bundle(args.version, args.directory, args.output))
     else:
         print(checksums(args.directory))
 

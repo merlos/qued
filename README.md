@@ -21,6 +21,7 @@ Unsigned binaries are published on the repository's
 
 - Windows x86-64 (`.zip`)
 - Linux x86-64, statically linked (`.tar.gz`)
+- Linux ARM64/AArch64, statically linked (`.tar.gz`)
 - macOS Intel x86-64 (`.tar.gz`)
 - macOS Apple Silicon arm64 (`.tar.gz`)
 
@@ -34,6 +35,26 @@ planned, not currently provided.
 On macOS, an unsigned downloaded binary may need explicit approval in **System
 Settings → Privacy & Security**. Do not bypass security warnings for a binary whose
 checksum and release source you have not verified.
+
+### Install from the caur repository
+
+On Arch Linux, published Qued packages are available from the caur repository at
+<https://caur-repo.merlos.org>. Repository setup instructions and the signing key
+must be obtained from that repository so you can verify the current key fingerprint
+before trusting it.
+
+Do not add the repository or install packages by bypassing package signatures. After
+using the repository's generated instructions to configure pacman and verify the
+signing key:
+
+```sh
+sudo pacman -Sy
+sudo pacman -S qued
+```
+
+Use the package on x86-64 or ARM64 systems only where the repository publishes a
+matching binary. Package availability and the repository database name may differ
+between architectures while caur's ARM64 support is being rolled out.
 
 ### Build from source
 

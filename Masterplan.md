@@ -188,9 +188,11 @@ and its tools must not bypass Qued review or local permissions.
 ### 7. Release hardening — recovery/persistence implemented; remainder planned
 
 Recovery, opt-in session persistence/deletion, local privacy modes, and unsigned
-GitHub Release archives for Linux x86-64, Windows x86-64, Intel macOS, and Apple
-Silicon macOS are implemented. Remaining: signed/notarized artifacts, package-manager
-formats, clipboard support, large-file benchmarks, supported-terminal matrix,
+GitHub Release archives for Linux x86-64 and ARM64/AArch64, Windows x86-64, Intel
+macOS, and Apple Silicon macOS are implemented or in the release matrix. Dual-architecture
+caur Arch source bundles are prepared from the Linux artifacts. Remaining: signed/notarized
+artifacts, live caur repository publication and consumer verification, clipboard support,
+large-file benchmarks, supported-terminal matrix,
 broader signal/terminal compatibility, accessibility and complete release coverage.
 Unix shutdown signals now checkpoint interrupted work and restore terminal state.
 The Astro/Starlight marketing and documentation site deploys independently to
