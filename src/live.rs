@@ -486,6 +486,7 @@ impl App {
                 Event::Failed(error) => self.fail_live(&error),
             }
         }
+        self.save_active_tab();
         changed
     }
 

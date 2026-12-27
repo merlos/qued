@@ -378,7 +378,7 @@ pub struct RecoveryPicker {
 }
 
 impl App {
-    fn save_active_tab(&mut self) {
+    pub(crate) fn save_active_tab(&mut self) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             tab.document = self.document.clone();
             tab.proposal = self.proposal.clone();
@@ -651,6 +651,7 @@ impl App {
         let cursor = self.document.cursor;
         self.key_inner(key);
         self.sync_review();
+        self.save_active_tab();
         if self.document.cursor != cursor {
             self.select_change_at_cursor();
         }
@@ -1245,6 +1246,7 @@ impl App {
         self.sync_review();
         self.paste_inner(text);
         self.sync_review();
+        self.save_active_tab();
     }
 
     fn paste_inner(&mut self, text: &str) {
@@ -2950,6 +2952,12 @@ impl App {
     }
 
     pub fn mouse(&mut self, event: MouseEvent) {
+        self.save_active_tab();
+        self.mouse_inner(event);
+        self.save_active_tab();
+    }
+
+    fn mouse_inner(&mut self, event: MouseEvent) {
         if self.live.question.is_some() && self.pending.is_none() && self.save_prompt.is_none() {
             self.question_mouse(event);
             return;
@@ -4064,6 +4072,22 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(app.tabs.len(), 3);
+    }
+
+    #[test]
+    fn active_tab_dirty_marker_updates_immediately() {
+        let mut app = app();
+        assert!(!app.tabs[0].document.dirty());
+
+        app.document.insert("unsaved");
+        app.save_active_tab();
+        assert!(app.tabs[0].document.dirty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("draft.md");
+        app.document.save(Some(&path)).unwrap();
+        app.save_active_tab();
+        assert!(!app.tabs[0].document.dirty());
     }
 
     #[test]
