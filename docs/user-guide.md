@@ -213,6 +213,13 @@ multiple-repository selection are not implemented.
   It shows the **complete file**, including all unchanged lines, with old/new
   line numbers, red removals, green additions, and stronger changed-word highlights.
   Long lines soft-wrap without changing source text. No context is collapsed.
+  **Unchanged lines retain syntax highlighting** in inline and Before/After views,
+  using the same filename-detected languages and theme as the editor, including
+  Markdown headings/emphasis/frontmatter and labeled code fences. Each complete
+  version is parsed independently in the Git worker so multiline comments, strings,
+  and fences remain correct even when their opening lines changed. Added/deleted
+  lines keep their diff colors and word highlights; Raw and fallback summaries
+  are unchanged. Unsupported files remain plain. No new setting or shortcut is needed.
   Staged views compare **HEAD → index**; unstaged views compare **index → saved disk**.
   The title makes clear which changes will be committed. Untracked/new files show
   all additions; deleted files show all removals. Conflicts use HEAD as Before.

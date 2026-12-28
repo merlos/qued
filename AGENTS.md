@@ -25,6 +25,9 @@ library. Never imply mock responses are live AI or every provider is account-tes
   full-context alignment and cached Unicode-safe visual rows. Keep saved/index/HEAD
   semantics explicit, preserve source-line position across view changes, and never
   mutate documents or perform filesystem/Git I/O in diff rendering.
+  Cache syntax for each complete Before/After version with exact line-start bytes;
+  only unchanged lines use syntax styles. Diff colors/word highlights take precedence,
+  and theme changes reuse metadata without reparsing or document mutation.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.

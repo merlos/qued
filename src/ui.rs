@@ -2275,7 +2275,7 @@ fn git_diff_line(
         let highlighted = words
             .iter()
             .any(|range| range.start < start + grapheme.len() && range.end > start);
-        let style = Style::default()
+        let mut style = Style::default()
             .fg(color)
             .bg(if highlighted {
                 diff_background(background, color)
@@ -2287,6 +2287,11 @@ fn git_diff_line(
             } else {
                 Modifier::empty()
             });
+        // Diff colors and word emphasis win on every added/deleted line.
+        // Unchanged context uses its own Before/After snapshot's syntax.
+        if !changed && let Some(syntax) = diff.syntax_style(old, cell.line, start, theme) {
+            style = style.patch(syntax);
+        }
         spans.push(Span::styled(
             if grapheme == "\t" {
                 " ".repeat(width)

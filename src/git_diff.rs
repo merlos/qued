@@ -1,9 +1,11 @@
 //! Complete immutable Git versions and source-preserving read-only diff layout.
-use crate::app::word_wrapped_rows;
+use crate::{app::word_wrapped_rows, config::Theme, syntax};
+use ratatui::style::Style;
 use similar::{ChangeTag, DiffTag, TextDiff};
 use std::{
     ops::Range,
     path::PathBuf,
+    sync::atomic::AtomicUsize,
     time::{Duration, Instant},
 };
 
@@ -90,6 +92,12 @@ pub struct Diff {
     pub digits: usize,
     anchor: Option<(usize, usize, bool)>,
     initialized: bool,
+    old_offsets: Vec<usize>,
+    new_offsets: Vec<usize>,
+    old_syntax: Vec<syntax::Token>,
+    new_syntax: Vec<syntax::Token>,
+    old_markdown: Vec<syntax::MarkdownToken>,
+    new_markdown: Vec<syntax::MarkdownToken>,
 }
 
 fn lines(text: &str) -> Vec<String> {
@@ -121,6 +129,12 @@ impl Diff {
             digits: 1,
             anchor: None,
             initialized: false,
+            old_offsets: Vec::new(),
+            new_offsets: Vec::new(),
+            old_syntax: Vec::new(),
+            new_syntax: Vec::new(),
+            old_markdown: Vec::new(),
+            new_markdown: Vec::new(),
         }
     }
 
@@ -189,6 +203,29 @@ impl Diff {
             .max(1)
             .to_string()
             .len();
+        // Git constructs this model on its worker, never during rendering.
+        // Parse each complete version, not the diff rows or the active editor.
+        let cancel = AtomicUsize::new(0);
+        let language = syntax::Language::detect(Some(&path));
+        let (old_syntax, new_syntax) = language.map_or_else(
+            || (Vec::new(), Vec::new()),
+            |language| {
+                (
+                    syntax::highlight(language, old, &cancel).unwrap_or_default(),
+                    syntax::highlight(language, new, &cancel).unwrap_or_default(),
+                )
+            },
+        );
+        let (old_markdown, new_markdown) = if language == Some(syntax::Language::Markdown) {
+            (
+                syntax::markdown_source_tokens(old),
+                syntax::markdown_source_tokens(new),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let old_offsets = line_offsets(&old_lines);
+        let new_offsets = line_offsets(&new_lines);
         Self {
             title,
             path,
@@ -207,7 +244,32 @@ impl Diff {
             digits,
             anchor: None,
             initialized: false,
+            old_offsets,
+            new_offsets,
+            old_syntax,
+            new_syntax,
+            old_markdown,
+            new_markdown,
         }
+    }
+
+    /// Theme-independent metadata belongs to this immutable version. Byte offsets
+    /// include original CRLF and Unicode, regardless of wrapping or view mode.
+    pub(crate) fn syntax_style(
+        &self,
+        old: bool,
+        line: usize,
+        byte: usize,
+        theme: Theme,
+    ) -> Option<Style> {
+        let (offsets, tokens, markdown) = if old {
+            (&self.old_offsets, &self.old_syntax, &self.old_markdown)
+        } else {
+            (&self.new_offsets, &self.new_syntax, &self.new_markdown)
+        };
+        let offset = offsets.get(line)? + byte;
+        syntax::style_at(tokens, offset, theme)
+            .or_else(|| syntax::markdown_style_at(markdown, offset, theme))
     }
 
     pub fn prepare(&mut self, requested: View, width: usize) {
@@ -379,6 +441,18 @@ impl Diff {
     }
 }
 
+fn line_offsets(lines: &[String]) -> Vec<usize> {
+    let mut offset = 0;
+    lines
+        .iter()
+        .map(|line| {
+            let start = offset;
+            offset += line.len();
+            start
+        })
+        .collect()
+}
+
 fn wrap_cell(text: &str, line: usize, width: usize) -> Vec<Cell> {
     word_wrapped_rows(visible_line(text), width, true)
         .into_iter()
@@ -425,6 +499,70 @@ fn full_words(text: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn syntax_uses_independent_complete_versions_and_original_byte_offsets() {
+        let old = "/*\r\nfn same() { let s = \"界e\u{301}👩‍💻\"; }\r\n*/\r\n";
+        let new = "// new opening\r\nfn same() { let s = \"界e\u{301}👩‍💻\"; }\r\n// end\r\n";
+        let mut diff = Diff::between("test".into(), "test.rs".into(), old, new);
+        assert!(!diff.rows[1].changed);
+        for name in ["mocha", "daylight"] {
+            let theme = Theme::named(name);
+            let before = diff.syntax_style(true, 1, 0, theme).unwrap();
+            assert_eq!(before.fg, Some(theme.muted));
+            assert!(
+                before
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::ITALIC)
+            );
+            assert_eq!(
+                diff.syntax_style(false, 1, 0, theme).unwrap().fg,
+                Some(theme.accent)
+            );
+            let quote = diff.new[1].find('"').unwrap();
+            assert_eq!(
+                diff.syntax_style(false, 1, quote, theme).unwrap().fg,
+                Some(theme.green)
+            );
+            diff.prepare(View::Inline, 24);
+            diff.prepare(View::SideBySide, 140);
+            diff.prepare(View::Raw, 80);
+            assert_eq!(
+                diff.syntax_style(false, 1, quote, theme).unwrap().fg,
+                Some(theme.green)
+            );
+        }
+        assert_eq!(diff.old.concat(), old);
+        assert_eq!(diff.new.concat(), new);
+    }
+
+    #[test]
+    fn markdown_fence_context_and_plain_fallbacks_are_snapshot_local() {
+        let old = "```rust\r\nfn same() { let n = 42; }\r\n```\r\n";
+        let new = "```text\r\nfn same() { let n = 42; }\r\n```\r\n";
+        let diff = Diff::between("test".into(), "test.md".into(), old, new);
+        let theme = Theme::named("mocha");
+        assert_eq!(
+            diff.syntax_style(true, 1, 0, theme).unwrap().fg,
+            Some(theme.accent)
+        );
+        assert_eq!(
+            diff.syntax_style(false, 1, 0, theme).unwrap().fg,
+            Some(theme.green)
+        );
+        let plain = Diff::between("test".into(), "test.unknown".into(), old, new);
+        assert!(plain.syntax_style(true, 1, 0, theme).is_none());
+        let oversized = Diff::between(
+            "test".into(),
+            "test.rs".into(),
+            "",
+            &"x".repeat(MAX_DETAIL_BYTES + 1),
+        );
+        assert!(
+            oversized.summary.is_some()
+                && oversized.old_syntax.is_empty()
+                && oversized.new_syntax.is_empty()
+        );
+    }
     #[test]
     fn full_context_line_numbers_words_and_navigation() {
         let mut diff = Diff::between(

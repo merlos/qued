@@ -65,6 +65,14 @@ rule; closing another tab or reselecting the active tab does not acknowledge it.
 Terminal startup/edit/save/review/quit workflows and restoration are covered by
 Unix PTY smoke tests in addition to the document/application/rendering tests.
 
+GIT-003 unchanged-context syntax is implemented: each complete Before/After
+snapshot has independent, filename-detected, theme-independent syntax metadata
+computed on the Git worker, including basic Markdown source styles and labeled
+code fences. Wrapped inline and paired context rows use exact original byte
+offsets (including Unicode/CRLF). Added/deleted colors and word emphasis retain
+precedence; Raw, unknown languages, and fallback summaries remain unchanged.
+Theme changes reuse tokens without reparsing or modifying documents.
+
 ## Command semantics
 
 The command registry in `src/app.rs` drives help and completion. Paths are resolved

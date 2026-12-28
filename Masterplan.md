@@ -128,6 +128,13 @@ context, with Auto based on actual diff-pane width, explicit in-run view choices
 change navigation and source-line-preserving resize/mode changes. Raw is optional.
 Binary, link/submodule, and oversized versions produce explicit summaries.
 
+Complete Git versions also own independent syntax tokens and original line-start
+byte offsets, prepared on the existing Git worker. Context rendering reuses
+`syntax::style_at`; basic Markdown source styles are cached separately and code-fence
+tokens take precedence. Theme colors are resolved at draw time without reparsing.
+Only unchanged lines receive syntax styles; diff foregrounds/word highlights stay
+dominant on changed lines, and Raw/fallback views remain untouched.
+
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and
