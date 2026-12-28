@@ -98,6 +98,55 @@ Submitted messages and system output stay plain. Links and images are only color
 text: the renderer does not open URLs or fetch content. Code blocks use a code color,
 not language-specific syntax highlighting.
 
+## Programming-language highlighting
+
+Open a UTF-8 code file normally (`qued main.rs` or `/open main.rs`). Qued bundles
+Tree-sitter grammars and highlighting queries for these languages:
+
+| Category | Languages |
+|---|---|
+| Systems | Rust, C, C++, Go |
+| Application | Python, Java, C#, Ruby, PHP, Swift, Kotlin |
+| Web | JavaScript, JSX, TypeScript, TSX, HTML, CSS |
+| Scripting | Bash, Lua |
+| Queries | SQL |
+| Data/configuration | JSON, YAML, TOML, XML |
+| Documentation | Markdown, with labeled fenced code blocks for the languages above |
+
+Language detection uses the filename extension (case-insensitive), plus `Gemfile`,
+`Rakefile`, `.bashrc`, `.bash_profile`, and `.zshrc`. `.h` defaults to C; use
+`/language cpp` for C++ headers. Unknown extensions remain plain text. Unnamed
+documents retain Markdown-source colors by default.
+
+- `/language` reports the current tab's language.
+- `/language list` lists accepted language names.
+- `/language python` (or another listed name) overrides detection for this tab.
+- `/language plain` disables all syntax/Markdown colors.
+- `/language auto` restores filename detection.
+
+Overrides last only for the current tab and application run; saving an automatically
+detected document under a new extension changes its language. The commands never
+change the source text or save it.
+
+Colors update after typing, paste, undo/redo, and successful agent edits. Incomplete
+code is allowed. Parsing runs in the background and caches the exact source snapshot;
+while new colors are being prepared, the editor may briefly show unhighlighted code.
+Selection backgrounds remain visible. During review, red/green diff foregrounds
+take precedence on deleted/added rows; unchanged rows retain syntax colors.
+JSON property names use the theme's accent color, while string values (including
+strings inside arrays) use green; nested objects follow the same distinction.
+
+Markdown keeps its existing visible-source heading/emphasis/frontmatter styling.
+Fences such as `` ```rust `` or `` ~~~python `` receive language-specific colors
+in the editor; unknown/unlabeled fences keep the basic code color. Bot reply fences
+still use the basic code color. Embedded languages inside HTML/XML and custom
+grammar loading are not currently supported.
+
+Highlighting is optional: buffers larger than **1 MiB**, unsupported languages, and
+parser failures fall back to basic Markdown/plain text without blocking editing or
+saving. Changed snapshots are currently re-highlighted as a whole, not incrementally;
+large-file parsing optimizations remain future work.
+
 ## Pane visibility
 
 Files and Bot are visible by default. Later launches restore your saved hide/show

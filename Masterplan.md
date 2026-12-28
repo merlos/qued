@@ -20,6 +20,13 @@ document or command actions. Ratatui renders application state. `Document` owns
 text, grapheme-safe byte offsets, snapshots, saved/disk baselines, and revisions.
 `Config` loads defaulted YAML settings and editor-action bindings. The UI handles
 screen-column calculations independently of document byte offsets.
+`syntax` owns bundled Tree-sitter grammar/query selection and per-tab, in-memory
+background highlighting caches. Each stable tab owns its language override and
+at most one worker; superseded work is cancelled and discarded before the newest
+snapshot is parsed. The event loop polls completed colors, and the UI overlays
+byte-range styles without changing source/selection/history/save semantics.
+Markdown labeled code fences reuse the supported programming grammars while
+prose retains the basic source styling. Buffers over 1 MiB are not highlighted.
 `edits` validates bounded targeted batches against immutable snapshots and assembles
 ordered complete-document chunks. Backend staging requires explicit finalization
 and successful overall completion before the existing snapshot/checkpoint/apply/save
@@ -85,7 +92,11 @@ focus, status, tests, embedded settings, and contributor documentation.
 Editing/navigation, grapheme selection, mouse, bounded undo/redo, bracketed paste,
 open/save safeguards, newline preservation, and command-based search/replace.
 
-Remaining: OS clipboard, parser-based highlighting, wrapping/indent controls,
+Bundled programming-language highlighting is implemented for 25 modes, with
+filename detection and per-tab `/language` overrides. Whole changed snapshots
+are highlighted off the rendering thread; incremental parsing remains planned.
+
+Remaining: OS clipboard, full Markdown prose parsing, wrapping/indent controls,
 large-file performance, broader filesystem metadata preservation and live change notices.
 
 ### 3. Navigation/customization — sidebar implementation complete

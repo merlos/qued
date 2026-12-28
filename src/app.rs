@@ -41,6 +41,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/keys", "Current keybindings"),
     ("/theme", "Choose mocha or daylight"),
+    (
+        "/language",
+        "Syntax language: /language [auto|plain|list|name]",
+    ),
     ("/agents", "Select agent: /agents [name]"),
     ("/mode", "Set agent mode: /mode chat|agent"),
     (
@@ -150,6 +154,7 @@ pub(crate) fn tab_title_for_mouse(tab: &Tab) -> String {
 }
 
 pub struct Tab {
+    pub syntax: crate::syntax::Cache,
     pub id: uuid::Uuid,
     pub bot_outcome: crate::live::BotOutcome,
     pub document: Document,
@@ -164,6 +169,7 @@ pub struct Tab {
 impl Tab {
     fn new(document: Document) -> Self {
         Self {
+            syntax: crate::syntax::Cache::default(),
             id: uuid::Uuid::new_v4(),
             bot_outcome: crate::live::BotOutcome::Idle,
             document,
@@ -1789,6 +1795,30 @@ impl App {
                 self.config.theme = name.into();
                 self.theme = Theme::named(name);
                 self.notify(Level::Success, format!("Theme: {name} (this run)"));
+            }
+            "/language" => {
+                use crate::syntax::Language;
+                let syntax = &mut self.tabs[self.active_tab].syntax;
+                match arg {
+                    Some("list") => {
+                        let names = Language::ALL.map(Language::name).join(", ");
+                        self.notify(Level::Info, format!("Syntax languages: {names}; auto, plain"));
+                    }
+                    None => {
+                        let name = syntax.language(self.document.path.as_deref())
+                            .map_or("plain", Language::name);
+                        self.notify(Level::Info, format!("Syntax language: {name}"));
+                    }
+                    Some(name) => {
+                        syntax.override_language = match name {
+                            "auto" => None,
+                            "plain" => Some(None),
+                            _ => Some(Some(Language::from_name(name)
+                                .context("Unknown syntax language; use /language list")?)),
+                        };
+                        self.notify(Level::Success, format!("Syntax language: {name} (this tab, this run)"));
+                    }
+                }
             }
             "/agents" => {
                 if let Some(name) = arg {

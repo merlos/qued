@@ -27,6 +27,10 @@ library. Never imply mock responses are live AI or every provider is account-tes
 - `src/questions.rs`: validated question batches, local answer drafts, navigation and explicit batch confirmation; reuses Document editing without filesystem operations.
 - `src/storage.rs`: private versioned recovery/session/permission records and recovery-picker metadata.
 - `src/ui.rs`: rendering and layout; do not perform filesystem/network I/O here.
+- `src/syntax.rs`: bundled Tree-sitter grammars/queries, source-preserving code-fence
+  ranges, and per-tab background color caches. Colors never mutate documents;
+  discard superseded work and preserve selection/diff precedence. Language overrides
+  and caches remain in-memory; unsupported/oversized buffers remain editable.
 - `src/lib.rs`: reusable modules for tests and future clients.
 - `website/`: Astro/Starlight marketing and documentation site; `docs/` remains
   the canonical Markdown source and is copied at build time.

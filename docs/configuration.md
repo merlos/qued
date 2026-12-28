@@ -46,6 +46,12 @@ requires a durable pre-edit snapshot before auto-save and retains it after Keep/
 Both themes include a lighter surface for the borderless editor, prompt, and
 submitted messages; agent replies use the standard background.
 
+Programming-language colors use the active Mocha/daylight semantic palette; no
+additional YAML setting or grammar installation is needed. `/language
+auto|plain|<name>` changes only the current tab's in-memory language selection.
+`/language list` lists names. See [programming-language highlighting](user-guide.md#programming-language-highlighting)
+for the bundled languages, filename detection, and size/fallback limits.
+
 ## Output budgets
 
 `max_output_tokens` is the requested output-token budget for each provider generation
