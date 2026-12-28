@@ -1,11 +1,10 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-const repository = process.env.GITHUB_REPOSITORY?.split('/')[1];
-const base = process.env.BASE_PATH ?? (repository ? `/${repository}` : '/');
+const base = process.env.BASE_PATH ?? '/';
 
 export default defineConfig({
-  site: process.env.SITE_URL ?? 'https://merlos.github.io',
+  site: process.env.SITE_URL ?? 'https://qued.merlos.org',
   base,
   integrations: [
     starlight({

@@ -1,3 +1,4 @@
 /target/
 *.swp
 scripts/__pycache__/
+/website/public/media/
