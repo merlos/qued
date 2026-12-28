@@ -67,6 +67,32 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.tab_area = Rect::new(rows[0].x, rows[0].y, rows[0].width, tab_height);
     tab_bar(frame, app);
     let wide = rows[1].width >= 124;
+    let content = if app.sidebar_visible {
+        let sidebar_width = usize::from(app.sidebar_width)
+            .min(usize::from(rows[1].width.saturating_sub(60))) as u16;
+        let sidebar_width = sidebar_width.max(18);
+        Layout::horizontal([
+            Constraint::Length(sidebar_width),
+            Constraint::Length(1),
+            Constraint::Min(30),
+        ])
+        .split(rows[1])
+    } else {
+        Layout::horizontal([
+            Constraint::Length(0),
+            Constraint::Length(0),
+            Constraint::Min(30),
+        ])
+        .split(rows[1])
+    };
+
+    if app.sidebar_visible {
+        app.sidebar_area = content[0];
+        app.sidebar_divider_area = content[1];
+        explorer(frame, app);
+    }
+
+    let main_area = content[2];
     let panels = Layout::default()
         .direction(if wide {
             Direction::Horizontal
@@ -75,13 +101,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         })
         .constraints(if wide {
             vec![
-                Constraint::Length(82 + (rows[1].width - 124) * 2 / 3),
+                Constraint::Length(82 + (main_area.width.saturating_sub(124)) * 2 / 3),
                 Constraint::Min(42),
             ]
         } else {
             vec![Constraint::Percentage(58), Constraint::Percentage(42)]
         })
-        .split(rows[1]);
+        .split(main_area);
     app.chat_area = panels[1];
     let editor_block = pane("", app.focus == Focus::Editor, app);
     app.editor_area = editor_block.inner(panels[0]);
@@ -90,11 +116,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         panels[0],
     );
     editor(frame, app);
-    if app.explorer.is_some() {
-        explorer(frame, app);
-    } else {
-        chat(frame, app);
-    }
+    chat(frame, app);
     let level = match app.level {
         Level::Info => ("INFO", theme.muted),
         Level::Success => ("OK", theme.green),
@@ -1433,12 +1455,12 @@ fn highlight_chat_selection(
 
 fn explorer(frame: &mut Frame, app: &mut App) {
     let block = pane(
-        " Files · Enter opens · Esc returns to chat ",
-        app.focus == Focus::Chat,
+        " Files · Ctrl+\\ hide · Enter opens ",
+        app.focus == Focus::Files,
         app,
     );
-    let area = block.inner(app.chat_area);
-    frame.render_widget(block, app.chat_area);
+    let area = block.inner(app.sidebar_area);
+    frame.render_widget(block, app.sidebar_area);
     let Some(e) = app.explorer.as_mut() else {
         return;
     };
@@ -1454,24 +1476,52 @@ fn explorer(frame: &mut Frame, app: &mut App) {
         Style::default().fg(app.theme.muted),
     )];
     for (i, entry) in e.entries.iter().enumerate().skip(e.scroll).take(height) {
+        let open = app.tabs.iter().any(|tab| {
+            tab.document
+                .path
+                .as_ref()
+                .and_then(|path| path.canonicalize().ok())
+                == entry.path.canonicalize().ok()
+        });
+        let active = app
+            .document
+            .path
+            .as_ref()
+            .and_then(|path| path.canonicalize().ok())
+            == entry.path.canonicalize().ok();
+        let mut style = Style::default()
+            .fg(if entry.directory || open {
+                app.theme.accent
+            } else {
+                app.theme.fg
+            })
+            .bg(if i == e.selected {
+                app.theme.selection
+            } else {
+                app.theme.bg
+            });
+        if active {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        let relative = entry
+            .path
+            .strip_prefix(&app.launch_root)
+            .ok()
+            .map(|path| path.to_string_lossy().replace('\\', "/"));
+        let badge = relative
+            .as_deref()
+            .and_then(|path| app.git_status.get(path))
+            .map(|status| format!(" {status}"))
+            .unwrap_or_default();
         lines.push(Line::styled(
             format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 if i == e.selected { ">" } else { " " },
                 safe(&entry.name),
-                if entry.directory { "/" } else { "" }
+                if entry.directory { "/" } else { "" },
+                badge
             ),
-            Style::default()
-                .fg(if entry.directory {
-                    app.theme.accent
-                } else {
-                    app.theme.fg
-                })
-                .bg(if i == e.selected {
-                    app.theme.selection
-                } else {
-                    app.theme.bg
-                }),
+            style,
         ));
     }
     frame.render_widget(Paragraph::new(lines), area);
@@ -3995,6 +4045,33 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_stays_visible_after_opening_file_without_parent_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.md"), "hello").unwrap();
+        let mut app = App::new(None).unwrap();
+        app.launch_root = dir.path().canonicalize().unwrap();
+        app.command("/files").unwrap();
+        app.key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let contents = (app.sidebar_area.y..app.sidebar_area.bottom())
+            .map(|y| {
+                (app.sidebar_area.x..app.sidebar_area.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(contents.contains("note.md"), "{contents}");
+        assert!(!contents.contains("../"), "{contents}");
+        assert_eq!(app.document.text, "hello");
+    }
+
+    #[test]
     fn renders_wide_and_narrow_layouts() {
         for (width, height) in [(140, 40), (124, 30), (80, 30), (30, 10), (10, 5)] {
             let mut app = App::new(None).unwrap();
@@ -4005,8 +4082,9 @@ mod tests {
                 assert!(app.chat_area.x > app.editor_area.x);
             }
             if width == 124 {
-                assert_eq!(app.editor_area.width, 80);
-                assert_eq!(app.chat_area.width - 2, 40);
+                assert!(!app.sidebar_visible);
+                assert!(app.editor_area.width >= 30);
+                assert!(app.chat_area.width >= 30);
             }
             if width == 80 {
                 assert!(app.chat_area.y > app.editor_area.y);

@@ -96,7 +96,9 @@ entering the UI. `qued --help` shows CLI options.
 - **Shift+Tab** cycles agent/mode pairs from either pane, visiting Chat then Agent
   before advancing to the next agent. Additional agents join automatically;
   **Ctrl+G** cycles only the current agent's mode.
-- `/files` browses files; `/open "a file.md"` opens/creates a document.
+- **Ctrl+\\** toggles the launch-directory file sidebar; **Ctrl+Shift+E** shows and focuses it; Tab also reaches it. `/files` shows it, and `/files refresh` refreshes folders/Git status.
+- The sidebar has a mouse-resizable divider, open-file accent styling, and Git badges for added, modified, deleted, renamed, untracked, and unresolved files. Unsaved buffer state is not shown in the tree.
+- `/open "a file.md"` opens/creates a document.
 - `/save` or **Ctrl+S** opens a filename popup for an unnamed document. If a saved file changes on disk, save prompts for **Yes / No / Save as**; Enter or `y` overwrites, `n` or Escape cancels, and `s` chooses another filename;
   `/save "draft.md"` supplies the path directly.
 - Select text in the editor, switch to chat, and use `/attach` to pin a snapshot.

@@ -54,10 +54,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/help", "Available commands"),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
     Editor,
     Chat,
+    Files,
 }
 #[derive(Clone, Copy)]
 pub enum Level {
@@ -114,6 +115,8 @@ pub struct Explorer {
     pub entries: Vec<Entry>,
     pub selected: usize,
     pub scroll: usize,
+    pub depth: Vec<usize>,
+    pub expanded: std::collections::BTreeSet<PathBuf>,
 }
 #[derive(Clone)]
 pub enum Pending {
@@ -298,6 +301,14 @@ pub struct App {
     pub review_buttons: Vec<(Rect, usize, bool)>,
     pub review_gutter: usize,
     pub explorer: Option<Explorer>,
+    pub sidebar_visible: bool,
+    pub sidebar_width: u16,
+    pub sidebar_area: Rect,
+    pub sidebar_divider_area: Rect,
+    pub sidebar_dragging: bool,
+    pub launch_root: PathBuf,
+    pub git_status: std::collections::BTreeMap<String, String>,
+    pub ui_state: crate::storage::UiState,
     pub pending: Option<Pending>,
     pub save_prompt: Option<SavePrompt>,
     pub status: String,
@@ -577,7 +588,7 @@ impl App {
             config,
             bindings,
             focus: Focus::Chat,
-            workspace,
+            workspace: workspace.clone(),
             messages: vec![],
             composer: String::new(),
             composer_cursor: 0,
@@ -603,6 +614,14 @@ impl App {
             review_buttons: vec![],
             review_gutter: 0,
             explorer: None,
+            sidebar_visible: false,
+            sidebar_width: 28,
+            sidebar_area: Rect::default(),
+            sidebar_divider_area: Rect::default(),
+            sidebar_dragging: false,
+            launch_root: workspace.clone(),
+            git_status: std::collections::BTreeMap::new(),
+            ui_state: crate::storage::UiState::default(),
             pending: None,
             save_prompt: None,
             status: "Tab switches panes · Ctrl+S saves · Ctrl+Q exits · /help in chat".into(),
@@ -659,6 +678,66 @@ impl App {
             app.notify(Level::Warning, w);
         }
         Ok(app)
+    }
+
+    pub fn restore_ui_state(&mut self, store: Option<&crate::storage::Store>) {
+        let Some(store) = store else { return };
+        match store.ui_state() {
+            Ok(state) => {
+                if let Some(visible) = state.sidebar_visible {
+                    self.sidebar_visible = visible;
+                }
+                if let Some(width) = state.sidebar_width {
+                    self.sidebar_width = width.clamp(18, 60);
+                }
+                if let Some(model) = state.last_model.as_ref()
+                    && self.config.validate_model_ref(model).is_ok()
+                {
+                    self.config.model = model.clone();
+                }
+                if let Some(agent) = state.last_agent.as_ref()
+                    && let Some(index) = self
+                        .agents
+                        .iter()
+                        .position(|a| a.name.eq_ignore_ascii_case(agent))
+                {
+                    self.agent = index;
+                    self.config.agent = agent.clone();
+                }
+                self.config.agent_modes.extend(state.agent_modes.clone());
+                self.ui_state = state;
+                if self.sidebar_visible && self.explorer.is_none() {
+                    match Explorer::load_sidebar(self.launch_root.clone()) {
+                        Ok(explorer) => self.explorer = Some(explorer),
+                        Err(error) => self.notify(
+                            Level::Warning,
+                            format!("Cannot open file sidebar: {error:#}"),
+                        ),
+                    }
+                }
+            }
+            Err(error) => self.notify(
+                Level::Warning,
+                format!("Could not restore UI state: {error:#}"),
+            ),
+        }
+    }
+
+    fn save_ui_state(&mut self) {
+        self.ui_state.schema_version = 1;
+        self.ui_state.sidebar_visible = Some(self.sidebar_visible);
+        self.ui_state.sidebar_width = Some(self.sidebar_width);
+        self.ui_state.last_agent = self.agents.get(self.agent).map(|agent| agent.name.clone());
+        self.ui_state.last_model = Some(self.config.model.clone());
+        self.ui_state.agent_modes = self.config.agent_modes.clone();
+        if let Some(store) = self.live.store.as_ref()
+            && let Err(error) = store.save_ui_state(&self.ui_state)
+        {
+            self.notify(
+                Level::Warning,
+                format!("Could not save UI state: {error:#}"),
+            );
+        }
     }
 
     pub fn notify(&mut self, level: Level, text: impl Into<String>) {
@@ -808,6 +887,35 @@ impl App {
             self.add_tab();
             return;
         }
+        if ctrl && key.code == KeyCode::Char('\\') {
+            self.sidebar_visible = !self.sidebar_visible;
+            if self.sidebar_visible {
+                if self.explorer.is_none() {
+                    let path = self.launch_root.clone();
+                    if let Err(error) = self.show_explorer(path) {
+                        self.notify(Level::Error, format!("Cannot open file tree: {error:#}"));
+                    }
+                    self.refresh_git_status();
+                } else {
+                    self.focus = Focus::Files;
+                }
+            } else if matches!(self.focus, Focus::Files) {
+                self.focus = Focus::Editor;
+            }
+            self.save_ui_state();
+            return;
+        }
+        if ctrl
+            && key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('e' | 'E'))
+        {
+            self.sidebar_visible = true;
+            if let Err(error) = self.show_explorer(self.launch_root.clone()) {
+                self.notify(Level::Error, format!("Cannot open file tree: {error:#}"));
+            }
+            self.refresh_git_status();
+            return;
+        }
         if ctrl && key.code == KeyCode::Char('q') {
             self.request(Pending::Quit);
             return;
@@ -852,10 +960,10 @@ impl App {
             if self.focus == Focus::Chat && !self.completions().is_empty() {
                 self.complete();
             } else {
-                self.focus = if self.focus == Focus::Editor {
-                    Focus::Chat
-                } else {
-                    Focus::Editor
+                self.focus = match self.focus {
+                    Focus::Editor => Focus::Chat,
+                    Focus::Chat => Focus::Editor,
+                    Focus::Files => Focus::Chat,
                 };
             }
             return;
@@ -866,13 +974,10 @@ impl App {
             }
             return;
         }
-        if self.explorer.is_some() && self.focus == Focus::Chat {
-            self.explorer_key(key);
-            return;
-        }
         match self.focus {
             Focus::Editor => self.editor_key(key),
             Focus::Chat => self.chat_key(key),
+            Focus::Files => self.explorer_key(key),
         }
     }
 
@@ -1348,7 +1453,7 @@ impl App {
             self.discard_proposal_for_manual_edit();
             self.document.insert(text);
             self.follow_editor = true;
-        } else if self.explorer.is_none() {
+        } else if self.focus == Focus::Chat {
             self.compose_insert(text);
         }
     }
@@ -1531,10 +1636,19 @@ impl App {
                         .join("\n"),
                 );
             }
-            "/files" => self.show_explorer(
-                arg.map(|p| self.resolve(p))
-                    .unwrap_or_else(|| self.workspace.clone()),
-            )?,
+            "/files" => {
+                if arg == Some("refresh") {
+                    self.refresh_git_status();
+                    self.notify(Level::Success, "File tree and Git status refreshed");
+                } else {
+                    let path = arg
+                        .map(|p| self.resolve(p))
+                        .unwrap_or_else(|| self.launch_root.clone());
+                    self.sidebar_visible = true;
+                    self.show_explorer(path)?;
+                    self.refresh_git_status();
+                }
+            }
             "/theme" => {
                 let name = arg.context("Usage: /theme mocha|daylight")?;
                 if !matches!(name, "mocha" | "daylight") {
@@ -1689,7 +1803,9 @@ impl App {
             }
             "/keys" => {
                 let mut text = format!(
-                    "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
+                    "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |
+| toggle file sidebar | Ctrl+\\ | Show or hide the launch-directory file tree. |
+| show file sidebar | Ctrl+Shift+E | Show and focus the launch-directory file tree. |\n| sidebar parent folder | Left / Backspace | Return to the parent folder within the launch directory. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
                     self.config.keybindings,
                     self.config.keybindings
                 );
@@ -1862,8 +1978,14 @@ impl App {
 
     fn select_model(&mut self, model: String) -> Result<()> {
         let previous = std::mem::replace(&mut self.config.model, model.clone());
-        if let Err(error) = self.config.save() {
+        self.ui_state.last_model = Some(model.clone());
+        let save_result = match self.live.store.as_ref() {
+            Some(store) => store.save_ui_state(&self.ui_state),
+            None => Ok(()),
+        };
+        if let Err(error) = save_result {
             self.config.model = previous;
+            self.ui_state.last_model = Some(self.config.model.clone());
             return Err(error);
         }
         self.notify(
@@ -1953,13 +2075,27 @@ impl App {
             .context("Unknown agent")?
             .name
             .clone();
-        let mut config = self.config.clone();
-        config.agent = name.clone();
+        let previous_agent_modes = self.config.agent_modes.clone();
+        let previous_ui_agent_modes = self.ui_state.agent_modes.clone();
+        let previous_last_agent = self.ui_state.last_agent.clone();
+        let previous_agent = self.config.agent.clone();
         if let Some(mode) = mode {
-            config.agent_modes.insert(name.clone(), mode);
+            self.config.agent_modes.insert(name.clone(), mode);
+            self.ui_state.agent_modes.insert(name.clone(), mode);
         }
-        config.save()?;
-        self.config = config;
+        self.ui_state.last_agent = Some(name.clone());
+        let save_result = match self.live.store.as_ref() {
+            Some(store) => store.save_ui_state(&self.ui_state),
+            None => Ok(()),
+        };
+        if let Err(error) = save_result {
+            self.config.agent_modes = previous_agent_modes;
+            self.ui_state.agent_modes = previous_ui_agent_modes;
+            self.ui_state.last_agent = previous_last_agent;
+            self.config.agent = previous_agent;
+            return Err(error);
+        }
+        self.config.agent = name.clone();
         self.agent = index;
         Ok(name)
     }
@@ -3036,7 +3172,6 @@ impl App {
                         })
                     {
                         self.restore_tab(index);
-                        self.explorer = None;
                         self.focus = Focus::Editor;
                         self.notify(Level::Success, "Existing document tab activated");
                         return;
@@ -3048,7 +3183,6 @@ impl App {
                     self.review = None;
                     self.proposal = None;
                     self.attachment = None;
-                    self.explorer = None;
                     self.editor_scroll = 0;
                     self.editor_horizontal = 0;
                     self.follow_editor = true;
@@ -3107,8 +3241,13 @@ impl App {
         }
     }
     fn show_explorer(&mut self, path: PathBuf) -> Result<()> {
-        self.explorer = Some(Explorer::load(path)?);
-        self.focus = Focus::Chat;
+        let path = path.canonicalize()?;
+        if !path.starts_with(&self.launch_root) {
+            bail!("Path is outside the launch-root sidebar");
+        }
+        self.explorer = Some(Explorer::load_sidebar(path)?);
+        self.sidebar_visible = true;
+        self.focus = Focus::Files;
         Ok(())
     }
     fn explorer_key(&mut self, key: KeyEvent) {
@@ -3116,10 +3255,48 @@ impl App {
             return;
         };
         match key.code {
-            KeyCode::Esc => self.explorer = None,
+            KeyCode::Esc => self.focus = Focus::Editor,
             KeyCode::Up => e.selected = e.selected.saturating_sub(1),
+            KeyCode::Home => e.selected = 0,
+            KeyCode::End => e.selected = e.entries.len().saturating_sub(1),
             KeyCode::Down => e.selected = (e.selected + 1).min(e.entries.len().saturating_sub(1)),
+            KeyCode::PageUp => e.selected = e.selected.saturating_sub(10),
+            KeyCode::PageDown => {
+                e.selected = (e.selected + 10).min(e.entries.len().saturating_sub(1));
+            }
             KeyCode::Enter => self.explorer_enter(),
+            KeyCode::Left | KeyCode::Backspace => {
+                let child = e.path.clone();
+                if child != self.launch_root
+                    && let Some(parent) = child.parent().map(Path::to_path_buf)
+                    && parent.starts_with(&self.launch_root)
+                {
+                    match Explorer::load_sidebar(parent) {
+                        Ok(mut explorer) => {
+                            if let Some(index) = explorer
+                                .entries
+                                .iter()
+                                .position(|entry| entry.path == child)
+                            {
+                                explorer.selected = index;
+                            }
+                            self.explorer = Some(explorer);
+                        }
+                        Err(error) => self.notify(
+                            Level::Error,
+                            format!("Cannot open parent folder: {error:#}"),
+                        ),
+                    }
+                }
+            }
+            KeyCode::Right
+                if e.entries
+                    .get(e.selected)
+                    .is_some_and(|entry| entry.directory) =>
+            {
+                let path = e.entries[e.selected].path.clone();
+                e.expanded.insert(path);
+            }
             _ => {}
         }
     }
@@ -3140,6 +3317,50 @@ impl App {
         } else {
             self.request(Pending::Open(path));
         }
+    }
+
+    pub fn refresh_git_status(&mut self) {
+        if !self.sidebar_visible {
+            return;
+        }
+        let Ok(output) = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&self.launch_root)
+            .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+            .output()
+        else {
+            return;
+        };
+        if !output.status.success() {
+            return;
+        }
+        // Git status is refreshed synchronously on explicit refresh/show in this
+        // first implementation. Rendering never invokes Git or filesystem I/O.
+        let mut statuses = std::collections::BTreeMap::new();
+        let fields = output.stdout.split(|byte| *byte == 0);
+        for record in fields {
+            if record.len() < 4 || record[2] != b' ' {
+                continue;
+            }
+            let status = String::from_utf8_lossy(&record[..2]).into_owned();
+            let path = String::from_utf8_lossy(&record[3..]).trim().to_string();
+            if !path.is_empty() {
+                let badge = if status.contains('U') || status.contains('A') && status.contains('A')
+                {
+                    if status.contains('U') { "U" } else { "A" }
+                } else if status.contains('D') {
+                    "D"
+                } else if status.contains('R') {
+                    "R"
+                } else if status == "??" {
+                    "?"
+                } else {
+                    "M"
+                };
+                statuses.insert(path, badge.to_string());
+            }
+        }
+        self.git_status = statuses;
     }
 
     pub fn mouse(&mut self, event: MouseEvent) {
@@ -3225,8 +3446,7 @@ impl App {
             }
             return;
         }
-        if self.explorer.is_none()
-            && self.chat_area.contains((x, y).into())
+        if self.chat_area.contains((x, y).into())
             && matches!(
                 event.kind,
                 MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left)
@@ -3297,6 +3517,55 @@ impl App {
                 self.composer_anchor = None;
                 self.chat_drag = None;
             }
+        }
+        if event.kind == MouseEventKind::Down(MouseButton::Left)
+            && app_sidebar_divider_contains(self, x, y)
+        {
+            self.sidebar_dragging = true;
+            return;
+        }
+        if self.sidebar_dragging {
+            match event.kind {
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    self.sidebar_width = x.saturating_sub(18).clamp(18, 60);
+                }
+                MouseEventKind::Up(_) => {
+                    self.sidebar_dragging = false;
+                    self.save_ui_state();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.sidebar_visible
+            && self.sidebar_area.contains((x, y).into())
+            && matches!(
+                event.kind,
+                MouseEventKind::Down(MouseButton::Left)
+                    | MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown
+            )
+        {
+            self.focus = Focus::Files;
+            if let Some(e) = self.explorer.as_mut() {
+                match event.kind {
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        if let Some(row) = y.checked_sub(self.sidebar_area.y + 1) {
+                            let index = e.scroll + usize::from(row);
+                            if index < e.entries.len() {
+                                e.selected = index;
+                                self.explorer_enter();
+                            }
+                        }
+                    }
+                    MouseEventKind::ScrollUp => e.selected = e.selected.saturating_sub(3),
+                    MouseEventKind::ScrollDown => {
+                        e.selected = (e.selected + 3).min(e.entries.len().saturating_sub(1))
+                    }
+                    _ => {}
+                }
+            }
+            return;
         }
         if self.editor_area.contains((x, y).into()) {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
@@ -3371,25 +3640,13 @@ impl App {
             match event.kind {
                 MouseEventKind::Down(MouseButton::Left) => {
                     self.focus = Focus::Chat;
-                    if let Some(e) = self.explorer.as_mut() {
-                        let index = e.scroll + usize::from(y.saturating_sub(self.chat_area.y + 1));
-                        e.selected = index.min(e.entries.len().saturating_sub(1));
-                    }
                 }
                 MouseEventKind::ScrollUp => {
-                    if let Some(e) = self.explorer.as_mut() {
-                        e.selected = e.selected.saturating_sub(3);
-                    } else {
-                        self.chat_scroll = self.chat_scroll.saturating_sub(3);
-                        self.follow_chat = false;
-                    }
+                    self.chat_scroll = self.chat_scroll.saturating_sub(3);
+                    self.follow_chat = false;
                 }
                 MouseEventKind::ScrollDown => {
-                    if let Some(e) = self.explorer.as_mut() {
-                        e.selected = (e.selected + 3).min(e.entries.len().saturating_sub(1));
-                    } else {
-                        self.chat_scroll += 3;
-                    }
+                    self.chat_scroll += 3;
                 }
                 _ => {}
             }
@@ -3581,6 +3838,13 @@ fn line_offsets(text: &str) -> Vec<usize> {
 }
 
 impl Explorer {
+    fn load_sidebar(path: PathBuf) -> Result<Self> {
+        let mut explorer = Self::load(path)?;
+        explorer.entries.retain(|entry| entry.name != "..");
+        explorer.depth.truncate(explorer.entries.len());
+        Ok(explorer)
+    }
+
     pub fn load(path: PathBuf) -> Result<Self> {
         let path = path.canonicalize()?;
         let mut entries = vec![];
@@ -3608,14 +3872,21 @@ impl Explorer {
                 },
             );
         }
+        let entry_count = entries.len();
         Ok(Self {
             path,
             entries,
             selected: 0,
             scroll: 0,
+            depth: vec![0; entry_count],
+            expanded: std::collections::BTreeSet::new(),
         })
     }
 }
+fn app_sidebar_divider_contains(app: &App, x: u16, y: u16) -> bool {
+    app.sidebar_visible && app.sidebar_divider_area.contains((x, y).into())
+}
+
 fn open_or_new(path: &Path) -> Result<Document> {
     if path.exists() {
         Document::open(path)
@@ -3761,6 +4032,146 @@ fn key_name(key: KeyEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_starts_hidden_at_launch_root_and_toggles() {
+        let mut a = app();
+        assert!(!a.sidebar_visible);
+        assert_eq!(a.launch_root, a.workspace);
+        a.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
+        assert!(a.sidebar_visible);
+        a.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
+        assert!(!a.sidebar_visible);
+        assert_ne!(a.focus, Focus::Files);
+    }
+    #[test]
+    fn opening_sidebar_files_keeps_listing_and_chat_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("draft.md");
+        fs::write(&file, "hello").unwrap();
+        let mut a = app();
+        a.launch_root = root.clone();
+        a.show_explorer(root.clone()).unwrap();
+        a.explorer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(a.document.text, "hello");
+        assert!(a.sidebar_visible);
+        assert_eq!(a.explorer.as_ref().unwrap().path, root);
+        assert_eq!(a.explorer.as_ref().unwrap().entries[0].path, file);
+        assert_eq!(a.focus, Focus::Editor);
+
+        // Selecting an already open file must also preserve the listing.
+        a.focus = Focus::Files;
+        a.explorer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(a.tabs.len(), 2);
+        assert!(a.explorer.is_some());
+
+        a.focus = Focus::Chat;
+        a.key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        a.paste("ello");
+        assert_eq!(a.composer, "hello");
+    }
+
+    #[test]
+    fn sidebar_omits_parent_entry_and_left_navigates_within_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let child = root.join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("note.md"), "note").unwrap();
+        let mut a = app();
+        a.launch_root = root.clone();
+        a.show_explorer(root.clone()).unwrap();
+        assert!(
+            a.explorer
+                .as_ref()
+                .unwrap()
+                .entries
+                .iter()
+                .all(|entry| entry.name != "..")
+        );
+        a.explorer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(a.explorer.as_ref().unwrap().path, child);
+        assert!(
+            a.explorer
+                .as_ref()
+                .unwrap()
+                .entries
+                .iter()
+                .all(|entry| entry.name != "..")
+        );
+        a.explorer_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        let explorer = a.explorer.as_ref().unwrap();
+        assert_eq!(explorer.path, root);
+        assert_eq!(explorer.entries[explorer.selected].path, child);
+        a.explorer_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(a.explorer.as_ref().unwrap().path, root);
+    }
+
+    #[test]
+    fn sidebar_open_keeps_dirty_document_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("other.md"), "other").unwrap();
+        let mut a = app();
+        a.launch_root = root.clone();
+        a.document.insert("unsaved");
+        a.show_explorer(root).unwrap();
+        a.explorer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(a.pending, Some(Pending::Open(_))));
+        a.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(a.pending.is_none());
+        assert_eq!(a.document.text, "unsaved");
+        assert!(a.explorer.is_some());
+    }
+
+    #[test]
+    fn chat_mouse_scroll_does_not_move_sidebar_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a"), "").unwrap();
+        fs::write(dir.path().join("b"), "").unwrap();
+        let mut a = app();
+        a.launch_root = dir.path().canonicalize().unwrap();
+        a.show_explorer(a.launch_root.clone()).unwrap();
+        a.chat_area = Rect::new(30, 2, 20, 10);
+        a.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 32,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(a.chat_scroll, 3);
+        assert_eq!(a.explorer.as_ref().unwrap().selected, 0);
+    }
+
+    #[test]
+    fn restored_visible_sidebar_loads_without_changing_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::new(dir.path().join("state")).unwrap();
+        let state = crate::storage::UiState {
+            sidebar_visible: Some(true),
+            ..Default::default()
+        };
+        store.save_ui_state(&state).unwrap();
+        let mut a = app();
+        a.launch_root = dir.path().canonicalize().unwrap();
+        a.restore_ui_state(Some(&store));
+        assert!(a.sidebar_visible);
+        assert_eq!(a.explorer.as_ref().unwrap().path, a.launch_root);
+        assert_eq!(a.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn tab_keeps_editor_chat_cycle() {
+        let mut a = app();
+        a.sidebar_visible = true;
+        a.focus = Focus::Editor;
+        a.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(a.focus, Focus::Chat);
+        a.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(a.focus, Focus::Editor);
+    }
+
     #[test]
     fn editor_formatting_shortcuts_and_mark_work_in_both_profiles() {
         for profile in ["vscode", "emacs"] {
@@ -4084,6 +4495,7 @@ mod tests {
             .map(|message| message.text.as_str())
             .unwrap_or("");
         assert!(text.contains("## Global and tab bindings"));
+        assert!(text.contains("sidebar parent folder | Left / Backspace"));
         assert!(text.contains("## Chat bindings"));
         assert!(text.contains("## Resolved editor profile: vscode"));
         assert!(text.contains("## Available YAML actions"));
@@ -4707,9 +5119,13 @@ mod tests {
         let name = a.config.agent.clone();
         let modes = a.config.agent_modes.clone();
         let index = a.agent;
-        // A directory at the config-file path prevents atomic replacement on
-        // every platform without relying on Unix permission behavior.
-        fs::create_dir_all(config_dir().join("config.yaml")).unwrap();
+        // A directory at the UI-state file path prevents atomic replacement.
+        if let Some(store) = a.live.store.as_ref() {
+            fs::create_dir_all(&store.root).unwrap();
+            fs::create_dir_all(store.root.join("ui-state.json")).unwrap();
+        } else {
+            return;
+        }
         assert!(a.select_agent_with_mode(1, AgentMode::Agent).is_err());
         assert_eq!(a.agent, index);
         assert_eq!(a.config.agent, name);

@@ -107,8 +107,8 @@ not language-specific syntax highlighting.
   so you can correct the filename.
 - `/save "new name.md"` saves to an unused path; existing unrelated files are not overwritten.
 - `/open "file.md"` opens text, or creates an empty document at a missing filename.
-- `/files [directory]` opens the explorer in the chat pane.
-- Explorer arrows choose an entry; Enter opens it; Escape returns to chat.
+- `/files [directory]` opens the file sidebar; its starting folder is the launch directory. Opening a file keeps the sidebar visible.
+- In the sidebar, Up/Down choose an entry, Enter opens it, and Left or Backspace returns to the parent folder without leaving the launch directory. There is no `../` entry. Escape focuses the editor.
 - `/cd <directory>` changes the chat workspace, not the open document's path.
 - `/ls [directory]` prints a user-requested listing in chat.
 
