@@ -273,6 +273,131 @@ pub fn style_at(tokens: &[Token], byte: usize, theme: Theme) -> Option<Style> {
     })
 }
 
+/// The editor's basic visible-source Markdown presentation, cached for immutable
+/// Git snapshots. Code-fence Tree-sitter tokens override these base styles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkdownKind {
+    Heading,
+    Frontmatter,
+    Code,
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MarkdownToken {
+    range: Range<usize>,
+    kind: MarkdownKind,
+}
+
+pub(crate) fn markdown_style_at(
+    tokens: &[MarkdownToken],
+    byte: usize,
+    theme: Theme,
+) -> Option<Style> {
+    let token = tokens.get(tokens.partition_point(|token| token.range.end <= byte))?;
+    if !token.range.contains(&byte) {
+        return None;
+    }
+    Some(match token.kind {
+        MarkdownKind::Heading | MarkdownKind::Bold => Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD),
+        MarkdownKind::Frontmatter => Style::default().fg(theme.yellow),
+        MarkdownKind::Code => Style::default().fg(theme.green),
+        MarkdownKind::Italic => Style::default()
+            .fg(theme.yellow)
+            .add_modifier(Modifier::ITALIC),
+        MarkdownKind::BoldItalic => Style::default()
+            .fg(theme.yellow)
+            .add_modifier(Modifier::BOLD | Modifier::ITALIC),
+    })
+}
+
+pub(crate) fn markdown_source_tokens(source: &str) -> Vec<MarkdownToken> {
+    use unicode_segmentation::UnicodeSegmentation;
+    if source.len() > MAX_HIGHLIGHT_BYTES {
+        return Vec::new();
+    }
+    let mut tokens: Vec<MarkdownToken> = Vec::new();
+    let mut offset = 0;
+    let mut frontmatter = false;
+    let mut fence = false;
+    for (index, raw) in source.split('\n').enumerate() {
+        let text = raw.trim_end_matches('\r');
+        if text == "---" && (index == 0 || frontmatter) {
+            frontmatter = !frontmatter;
+        }
+        if text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~") {
+            fence = !fence;
+        }
+        let heading = text.starts_with('#') && text.trim_start_matches('#').starts_with(' ');
+        let list_marker = text.len() - text.trim_start_matches([' ', '\t']).len();
+        let graphemes = text.grapheme_indices(true).collect::<Vec<_>>();
+        let mut bold = false;
+        let mut italic = false;
+        let mut inline_code = false;
+        let mut previous_star = false;
+        for (index, (byte, grapheme)) in graphemes.iter().enumerate() {
+            if *grapheme == "`" {
+                inline_code = !inline_code;
+            }
+            let is_list_marker = *grapheme == "*"
+                && *byte == list_marker
+                && graphemes
+                    .get(index + 1)
+                    .is_none_or(|(_, next)| matches!(*next, " " | "\t"));
+            let bold_marker =
+                matches!(*grapheme, "*" | "_") && !is_list_marker && (bold || previous_star);
+            if matches!(*grapheme, "*" | "_") && !is_list_marker {
+                if !previous_star
+                    && graphemes
+                        .get(index + 1)
+                        .is_some_and(|(_, next)| next == grapheme)
+                {
+                    bold = !bold;
+                    previous_star = true;
+                } else if previous_star {
+                    previous_star = false;
+                } else {
+                    italic = !italic;
+                }
+            } else {
+                previous_star = false;
+            }
+            let kind = if heading {
+                Some(MarkdownKind::Heading)
+            } else if frontmatter || text == "---" {
+                Some(MarkdownKind::Frontmatter)
+            } else if fence || inline_code {
+                Some(MarkdownKind::Code)
+            } else if italic && (bold || bold_marker) {
+                Some(MarkdownKind::BoldItalic)
+            } else if bold || bold_marker {
+                Some(MarkdownKind::Bold)
+            } else if italic {
+                Some(MarkdownKind::Italic)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                let range = offset + byte..offset + byte + grapheme.len();
+                if let Some(last) = tokens.last_mut()
+                    && last.kind == kind
+                    && last.range.end == range.start
+                {
+                    last.range.end = range.end;
+                } else {
+                    tokens.push(MarkdownToken { range, kind });
+                }
+            }
+        }
+        offset += raw.len() + 1;
+    }
+    tokens
+}
+
 pub fn highlight(
     language: Language,
     text: &str,

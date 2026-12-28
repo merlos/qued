@@ -189,6 +189,131 @@ choices. The launch-directory tree and chat draft/history remain intact when hid
 - Hiding Bot does **not** cancel a response or approve any tool. Permission and
   question popups remain visible and require the usual explicit decisions.
 
+## Git source control
+
+The left sidebar has **Files** and **Git** tabs. **Ctrl+Shift+G** or `/git`
+opens Git; **Ctrl+Shift+E** selects Files. Views preserve their in-run selection,
+tree expansion, and commit draft.
+
+Git uses the repository containing the **launch directory**, not the active
+document or `/cd` workspace. Launching from a subfolder still shows the full
+repository's status. Git must be installed; outside a repository the sidebar
+displays an explanation. Nested repositories, submodule management, and
+multiple-repository selection are not implemented.
+
+### Review, stage, and commit
+
+- **Staged Changes** and **Changes** distinguish the index from saved working files.
+  Partially staged files appear in both; the tab count includes each file once.
+  Conflicts are marked `U`.
+- Arrows, Home/End, and PageUp/Down navigate; Left/Right collapses/expands sections.
+  Shift+arrows/Shift+click selects a range within one section; Ctrl+Space/Ctrl+click
+  toggles files.
+- Enter or an ordinary click opens a **read-only `filename (diff)` tab**.
+  Different files have independent tabs and scroll positions; staged and unstaged
+  versions of the same file have separate tabs. Reopening the same file/version
+  refreshes its existing diff tab. Editable tabs and unsaved buffers stay separate.
+  It shows the **complete file**, including all unchanged lines, with old/new
+  line numbers, red removals, green additions, and stronger changed-word highlights.
+  Long lines soft-wrap without changing source text. No context is collapsed.
+  **Unchanged lines retain syntax highlighting** in inline and Before/After views,
+  using the same filename-detected languages and theme as the editor, including
+  Markdown headings/emphasis/frontmatter and labeled code fences. Each complete
+  version is parsed independently in the Git worker so multiline comments, strings,
+  and fences remain correct even when their opening lines changed. Added/deleted
+  lines keep their diff colors and word highlights; Raw and fallback summaries
+  are unchanged. Unsupported files remain plain. No new setting or shortcut is needed.
+  Staged views compare **HEAD → index**; unstaged views compare **index → saved disk**.
+  The title makes clear which changes will be committed. Untracked/new files show
+  all additions; deleted files show all removals. Conflicts use HEAD as Before.
+  These are immutable versions: later saves do not change an already-open diff.
+- **Auto** uses inline below **120 columns in the actual diff area**, and aligned,
+  synchronously scrolling **Before | After** panes at 120 columns or more.
+  Press **`v`** to cycle Auto → Inline → Side-by-side, or click the **`▤` view label**
+  to choose a mode. **Shift+F10** also opens this menu, which includes optional Raw.
+  Explicit modes are remembered for the application run. Side-by-side temporarily
+  falls back to inline below 60 diff columns and returns when space permits.
+  Switching modes/resizing retains the current source-line location.
+- The diff opens at the first change, with change and added/removed line counts.
+  **`n` / `p`** jumps to next/previous change in full-file views. Arrows,
+  PageUp/PageDown, Home/End, or the wheel scroll through all contents.
+  Escape closes the diff; Enter opens the editable file when it still exists.
+  Tab navigation retains each preview; **Ctrl+W** or its **×** closes it.
+  Enter activates an existing editable tab or opens a new one, retaining the diff.
+  Missing final newlines are indicated.
+  Binary/non-UTF-8 files, symlinks/submodules, and files exceeding the detailed
+  preview limit (1 MiB combined text / 20,000 combined lines) show an explicit
+  fallback summary rather than a truncated file.
+- Space stages selected Changes or unstages selected Staged Changes; row
+  `[+]`/`[−]` buttons do the same. On a section header, Space/Enter only toggles
+  expansion. Section buttons and the context menu offer Stage All/Unstage All.
+- Git stages **saved disk content**, never unsaved editor text. Save selected
+  unsaved files separately first; Qued warns rather than saving silently.
+  Unstaging changes only the index, never your working files.
+- **F6** moves from the list to the multiline commit composer. Text **soft-wraps**
+  without inserting newlines; the box grows with visual lines up to a bounded
+  height that leaves the file list visible, then scrolls to keep the cursor visible.
+  Arrows and Home/End navigate visual rows; mouse clicks place the cursor.
+  Enter inserts an actual newline; pasted text never submits.
+- **Ctrl+Enter**, the **Commit** button, or Shift+F10 commits existing staged
+  changes only. If **nothing is staged**, Qued asks **Save & stage all?** with
+  **Cancel selected by default**. Confirming saves dirty named open repository
+  buffers, stages all current repository changes (including unopened/untracked
+  files and deletions), then commits the submitted message. This is explicit
+  consent, not automatic saving/staging. Save errors or external-change guards
+  stop staging/commit; unnamed or outside-repository dirty buffers must be saved
+  separately first. Finish agent/edit review before confirming.
+  Empty messages and unresolved conflicts prevent commit. Failed commits retain
+  the draft and already saved/staged changes; success clears the submitted draft.
+  Nothing is automatically pushed.
+- Right-click or **Shift+F10** opens file/section/repository actions.
+  Escape closes menus, clears selection, or leaves the sidebar; commit drafts
+  remain in memory for this run and are not persisted.
+
+### Branches and remote operations
+
+A compact strip stays beneath **both sidebar tabs**:
+
+```text
+main ▾       ↓2  ↑1       ⟳
+```
+
+- The **branch name** opens a searchable local-branch menu with Switch,
+  Create-and-switch, and Publish. Detached HEAD and ongoing Git operations
+  are indicated.
+- **↓** pulls **fast-forward only**, without automatic stashing.
+- **↑** pushes; without an upstream it opens a remote picker to publish the branch.
+  Configure remotes outside Qued first.
+- **⟳ means Sync**, not refresh: **fetch → fast-forward-only pull → push**.
+  Errors/divergence stop the sequence. Earlier successful steps remain completed.
+  Qued never automatically merges, rebases, stashes, or force-pushes.
+- **Fetch** is a separate menu action: update remote information without changing
+  working files. Counts reflect locally known remote refs, normally the last fetch.
+  There is **no automatic background fetch**.
+- **F5** refreshes local status without networking. Visible-sidebar local status
+  also refreshes roughly every three seconds and after Git actions.
+- **F6** cycles tabs → list → Git composer → bottom controls; Files skips the
+  composer. Left/Right selects a bottom control; Enter activates it.
+  A contextual hint explains the focused control. Tab still switches main panes,
+  Ctrl+Tab switches document tabs, and Shift+Tab cycles agents.
+
+Git runs in the background with bounded output and two-minute per-command
+timeouts. Progress appears in the strip. Git uses existing Git/SSH credentials,
+hooks, and signing configuration; Qued stores no Git credentials and disables
+interactive credential prompts. Authentication/signing/hook problems may need
+resolution outside Qued. Mutating Git work must finish before normal quit.
+
+Save unsaved buffers and finish agent/review work before commit, branch switching,
+pull, or sync. Editing waits during operations that can change the working tree.
+Afterward, unchanged saved open buffers reload from disk **without writing files**,
+retaining old text in ordinary undo. Deleted/unreadable files keep their buffers
+with a warning; external-change save guards remain in effect.
+
+Command fallbacks: `/git refresh`, `/git fetch`, `/git pull`, `/git push`,
+`/git sync`, `/git branches`, and `/git commit` (uses the local commit draft).
+Hunk staging, stash/history/amend, discard/reset, remote configuration, and a
+conflict-resolution UI remain future work.
+
 ## Files
 
 - Ctrl+S or `/save` saves the current document.

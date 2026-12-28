@@ -101,6 +101,51 @@ large-file performance, broader filesystem metadata preservation and live change
 
 ### 3. Navigation/customization — sidebar implementation complete
 
+Source control shares the full-height left sidebar as Files/Git tabs.
+`git` owns typed repository snapshots, NUL-delimited exact-path status parsing,
+serialized background Git CLI commands, diff snapshots, contextual keyboard/mouse
+actions, menus and the in-memory commit draft. `ui` renders both views and their
+pinned branch/pull/push/sync strip without I/O; `main` polls completions.
+The launch-directory repository is the single target, including full status
+from subfolders. The first version provides file/selection/section stage/unstage,
+staged-only commits, local branch switch/create, remote publish, explicit fetch,
+fast-forward-only pull, non-force push, and fetch→pull→push sync stopping on failure.
+Local status refreshes while visible; remote fetch is never automatic.
+Worktree-changing commands require saved buffers and completed agent/review work
+and block input. Captured UUID/revision disk snapshots reload only unchanged saved
+tabs, retaining prior text in undo; removed/unreadable files remain buffered.
+Existing Git credentials/hooks/signing are reused without credential persistence
+or interactive prompts. Output and per-command execution time are bounded.
+F6 navigates sidebar areas; existing pane/document/agent shortcuts are unchanged.
+Next: hunk staging, stash/history/amend, explicit discard, conflict resolution,
+remote configuration, and multi/nested-repository management.
+
+`git_diff` now owns complete immutable versions, bounded line/word comparisons,
+logical change alignment and cached source-preserving visual rows. Git workers
+read HEAD/index blobs and saved files before constructing the model; rendering
+never performs Git/filesystem I/O. Inline and paired Before/After views expose all
+context, with Auto based on actual diff-pane width, explicit in-run view choices,
+change navigation and source-line-preserving resize/mode changes. Raw is optional.
+Binary, link/submodule, and oversized versions produce explicit summaries.
+
+Complete Git versions also own independent syntax tokens and original line-start
+byte offsets, prepared on the existing Git worker. Context rendering reuses
+`syntax::style_at`; basic Markdown source styles are cached separately and code-fence
+tokens take precedence. Theme colors are resolved at draw time without reparsing.
+Only unchanged lines receive syntax styles; diff foregrounds/word highlights stay
+dominant on changed lines, and Raw/fallback views remain untouched.
+
+Diff previews are now in-run read-only tabs keyed by repository file and staged/
+unstaged version. The active snapshot lives in Git state; switching transfers it
+to/from the owning tab without cloning complete versions. Editable buffers remain
+separate. Git mutation does not rewrite old snapshots; reopening refreshes a tab.
+Commit attempts with no staged changes offer explicit, cancel-default save/stage-all
+confirmation. Approved saves use each buffer's disk guards; a serialized worker
+rechecks repository/conflict/index state, stages current changes, then commits.
+Failures retain the draft and completed saves/staging. The commit composer shares
+source-preserving visual wrapping and Unicode mouse mapping with chat, grows within
+a sidebar bound, and scrolls at the bound without inserting soft-wrap newlines.
+
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and
@@ -115,7 +160,7 @@ trash/filesystem undo and full metadata preservation remain future improvements.
 Both panes start visible. Files spans the full terminal height outside the vertical
 tabs/content/status layout. Top-corner «/» controls collapse panes to clickable
 three-column rails with one blank column on either side of the symbols, using
-the original pane background. The Files header simply says Files. The Bot rail
+the original pane background. The sidebar header offers Files/Git tabs. The Bot rail
 ends with the editor/content region, above the full-width document status and
 messages, leaving these rows free of toggle buttons.
 Ctrl+Shift+B and `/bot` toggle Bot without losing prompt/history or cancelling

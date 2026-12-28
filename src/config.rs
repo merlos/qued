@@ -462,6 +462,8 @@ impl Bindings {
         // Ctrl+W is global tab navigation, never an editor or prompt action.
         b.editor.remove("ctrl+w");
         b.editor.remove("ctrl+shift+b");
+        b.editor.remove("ctrl+shift+g");
+        b.editor.remove("ctrl+shift+e");
         Ok(b)
     }
 }
@@ -542,13 +544,15 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(
             directory.join("emacs.yaml"),
-            "editor:\n  ctrl+w: cut\n  ctrl+shift+b: bold\n",
+            "editor:\n  ctrl+w: cut\n  ctrl+shift+b: bold\n  ctrl+shift+g: bold\n  ctrl+shift+e: bold\n",
         )
         .unwrap();
         for profile in ["vscode", "emacs"] {
             let bindings = Bindings::load(profile).unwrap();
             assert!(!bindings.editor.contains_key("ctrl+w"));
             assert!(!bindings.editor.contains_key("ctrl+shift+b"));
+            assert!(!bindings.editor.contains_key("ctrl+shift+g"));
+            assert!(!bindings.editor.contains_key("ctrl+shift+e"));
             assert_eq!(
                 bindings.editor.get("ctrl+x").map(String::as_str),
                 Some("cut")

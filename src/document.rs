@@ -107,6 +107,23 @@ impl Document {
         })
     }
 
+    /// Adopt a background-read disk snapshot only for an unchanged saved buffer.
+    /// Preserve old content in ordinary undo; never write the destination here.
+    pub(crate) fn adopt_disk_snapshot(&mut self, disk: Self) -> Result<bool> {
+        if self.unsaved_changes() || self.path != disk.path {
+            bail!("Cannot reload an unsaved or different document");
+        }
+        if self.text == disk.text {
+            return Ok(false);
+        }
+        let cursor = self.cursor;
+        self.replace(0..self.text.len(), &disk.text);
+        self.move_to(cursor, false);
+        self.saved = disk.saved;
+        self.disk_baseline = disk.disk_baseline;
+        Ok(true)
+    }
+
     pub fn dirty(&self) -> bool {
         self.unsaved_changes() || self.temporary.is_some()
     }

@@ -786,7 +786,7 @@ impl App {
     }
 
     pub fn file_action_enabled(&self, action: Action) -> bool {
-        if self.file_job.is_some() {
+        if self.file_job.is_some() || self.git_mutating() {
             return false;
         }
         let Some(tree) = &self.explorer else {
@@ -1223,7 +1223,7 @@ impl App {
             event.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         ) {
-            let height = usize::from(self.sidebar_area.height.saturating_sub(3)).max(1);
+            let height = usize::from(self.sidebar_area.height.saturating_sub(5)).max(1);
             tree.scroll = tree
                 .scroll
                 .saturating_add_signed(if event.kind == MouseEventKind::ScrollUp {
@@ -1239,6 +1239,9 @@ impl App {
             event.kind,
             MouseEventKind::Down(MouseButton::Left | MouseButton::Right)
         ) {
+            return;
+        }
+        if event.row >= self.sidebar_area.bottom().saturating_sub(3) {
             return;
         }
         let index = event

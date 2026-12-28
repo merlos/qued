@@ -109,6 +109,21 @@ entering the UI. `qued --help` shows CLI options.
   Leaving a tab after viewing its completed response resets its Done badge to Idle.
   Narrow terminals retain the stacked editor/Bot layout.
 - The sidebar has a mouse-resizable divider, open-file accent styling, and Git badges for added, modified, deleted, renamed, untracked, and unresolved files. Unsaved buffer state is not shown in the tree.
+- **Ctrl+Shift+G** or `/git` selects the sidebar's **Git** tab: staged/unstaged
+  lists, read-only diffs, file/selection staging, and a multiline commit composer.
+  **F6** cycles sidebar focus areas; **Space** stages/unstages and **Ctrl+Enter**
+  commits only from the composer. The bottom branch menu and **↓ / ↑ / ⟳**
+  controls provide branch switching/creation, pull, push/publish, and explicit
+  fetch → fast-forward-only pull → push sync. No automatic staging, saving,
+  fetching, stashing, or force push. See [Git source control](docs/user-guide.md#git-source-control).
+  Diffs show complete files with line numbers and changed-word highlights:
+  Auto chooses inline or wide Before/After panes. **`v`** or the clickable **`▤`**
+  label switches views; **`n` / `p`** jumps between changes.
+  Unchanged lines keep syntax colors, including Markdown source and code fences;
+  added/deleted lines retain their diff colors and word highlights.
+  Each file/version opens a persistent **`filename (diff)`** tab. The commit
+  composer wraps and grows with text; committing with nothing staged asks for
+  confirmation to **save open repository files, stage all, and commit**.
 - Expand folders inline with **Right**, collapse/select parent with **Left**, and
   open files with **Enter** or double-click. Select multiple entries with
   **Shift+arrows**, **Ctrl+Space**, **Ctrl+click**, or **Shift+click**.

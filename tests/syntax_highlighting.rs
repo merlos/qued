@@ -28,6 +28,154 @@ fn editor_app(path: &std::path::Path) -> App {
     app
 }
 
+fn git_symbol(app: &App, line: usize, byte: usize, old: bool) -> (u16, u16) {
+    use qued::{document::display_width, git_diff::View};
+    let diff = app.git.diff.as_ref().unwrap();
+    let (row, cell) = diff
+        .visual
+        .iter()
+        .enumerate()
+        .skip(diff.scroll)
+        .find_map(|(row, visual)| {
+            let cell = if old { &visual.old } else { &visual.new };
+            cell.as_ref()
+                .filter(|cell| cell.line == line && cell.range.contains(&byte))
+                .map(|cell| (row, cell))
+        })
+        .unwrap();
+    let source = if old {
+        &diff.old[line]
+    } else {
+        &diff.new[line]
+    };
+    let gutter = if diff.resolved == View::SideBySide {
+        diff.digits + 3
+    } else {
+        diff.digits * 2 + 5
+    };
+    let pane = if diff.resolved == View::SideBySide && !old {
+        (app.editor_area.width - 1) / 2 + 1
+    } else {
+        0
+    };
+    (
+        app.editor_area.x
+            + pane
+            + gutter as u16
+            + display_width(&source[cell.range.start..byte]) as u16,
+        app.editor_area.y + 3 + (row - diff.scroll) as u16,
+    )
+}
+
+#[test]
+fn git_context_syntax_preserves_diff_colors_and_tracks_both_versions_and_themes() {
+    use qued::git_diff::{Diff, View};
+    use ratatui::style::Modifier;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("context.rs");
+    let old = "/*\r\nfn same() { let s = \"界e\u{301}👩‍💻\"; }\r\n*/\r\n";
+    let new = "// new opening\r\nfn same() { let s = \"界e\u{301}👩‍💻\"; }\r\n// end\r\n";
+    std::fs::write(&path, new).unwrap();
+    let mut app = editor_app(&path);
+    app.git.diff = Some(Diff::between(
+        "context (read-only)".into(),
+        path.clone(),
+        old,
+        new,
+    ));
+    let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+    for name in ["mocha", "daylight"] {
+        app.theme = Theme::named(name);
+        for view in [View::Inline, View::SideBySide] {
+            app.git.diff_view = view;
+            terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+            app.git.diff.as_mut().unwrap().scroll = 0;
+            terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let keyword = git_symbol(&app, 1, 0, false);
+            assert_eq!(buffer[keyword].fg, app.theme.accent);
+            let quote = git_symbol(
+                &app,
+                1,
+                new.split('\n').nth(1).unwrap().find('"').unwrap(),
+                false,
+            );
+            assert_eq!(buffer[quote].fg, app.theme.green);
+            let added = git_symbol(&app, 0, 0, false);
+            assert_eq!(buffer[added].fg, app.theme.green);
+            assert!(buffer[added].modifier.contains(Modifier::BOLD));
+            let removed = git_symbol(&app, 0, 0, true);
+            assert_eq!(buffer[removed].fg, app.theme.red);
+            if view == View::SideBySide {
+                let comment = git_symbol(&app, 1, 0, true);
+                assert_eq!(buffer[comment].fg, app.theme.muted);
+                assert!(buffer[comment].modifier.contains(Modifier::ITALIC));
+            }
+        }
+        app.git.diff_view = View::Raw;
+        terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+        app.git.diff.as_mut().unwrap().scroll = 0;
+        terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+        // Raw patch headers keep their patch colors, never syntax colors.
+        let raw = &terminal.backend().buffer()[(app.editor_area.x, app.editor_area.y + 3)];
+        assert_eq!(raw.fg, app.theme.red);
+    }
+    assert_eq!(app.document.text, new);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), new);
+    assert!(!app.document.unsaved_changes());
+}
+
+#[test]
+fn git_unchanged_markdown_matches_editor_styles_including_fenced_code() {
+    use qued::git_diff::{Diff, View};
+    use unicode_segmentation::UnicodeSegmentation;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.md");
+    let source = "---\r\ntitle: Test\r\n---\r\n# Heading\r\n* plain item\r\n**bold** plain *italic*\r\n```rust\r\nfn same() { let n = 42; }\r\n```\r\n";
+    std::fs::write(&path, source).unwrap();
+    let mut editor = editor_app(&path);
+    colors(&mut editor);
+    let mut git = editor_app(&path);
+    git.git.diff = Some(Diff::between(
+        "source (read-only)".into(),
+        path.clone(),
+        source,
+        source,
+    ));
+    git.git.diff_view = View::Inline;
+    let mut editor_terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+    let mut git_terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+    for theme in ["mocha", "daylight"] {
+        editor.theme = Theme::named(theme);
+        git.theme = Theme::named(theme);
+        editor_terminal
+            .draw(|frame| ui::draw(frame, &mut editor))
+            .unwrap();
+        git_terminal
+            .draw(|frame| ui::draw(frame, &mut git))
+            .unwrap();
+        for (line, text) in source.split_inclusive('\n').enumerate() {
+            let text = text.trim_end_matches(['\r', '\n']);
+            let mut column = 0;
+            for (byte, grapheme) in text.grapheme_indices(true) {
+                let a = &editor_terminal.backend().buffer()[(
+                    editor.editor_area.x + column,
+                    editor.editor_area.y + line as u16,
+                )];
+                let b = &git_terminal.backend().buffer()[git_symbol(&git, line, byte, false)];
+                assert_eq!(
+                    (a.fg, a.modifier),
+                    (b.fg, b.modifier),
+                    "{theme}: {line}:{byte}"
+                );
+                column += qued::document::grapheme_width(grapheme, column as usize) as u16;
+            }
+        }
+    }
+    assert_eq!(git.document.text, source);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
 #[test]
 fn rendered_code_preserves_source_selection_and_theme_changes() {
     let dir = tempfile::tempdir().unwrap();

@@ -15,6 +15,24 @@ library. Never imply mock responses are live AI or every provider is account-tes
 - `src/document.rs`: Unicode-aware document operations, history, safe file handling.
 - `src/explorer.rs`: lazy launch-rooted file tree, multi-selection, separate file clipboard,
   keyboard/mouse actions and prompts, anchored background file management and tab-path updates.
+- `src/git.rs`: user-driven launch-repository source control, exact status paths,
+  serialized bounded noninteractive background commands, diffs, commit drafts,
+  branch/remote menus, and sidebar focus/selection. Git is not an agent tool.
+  Never silently save/stage, autostash, force-push, or discard buffers;
+  worktree-changing commands require saved/review-free tabs and capture UUID/revision
+  for clean-buffer reload with retained undo. Render Git only in `src/ui.rs`.
+- `src/git_diff.rs`: immutable complete Git versions, bounded line/word comparisons,
+  full-context alignment and cached Unicode-safe visual rows. Keep saved/index/HEAD
+  semantics explicit, preserve source-line position across view changes, and never
+  mutate documents or perform filesystem/Git I/O in diff rendering.
+  Cache syntax for each complete Before/After version with exact line-start bytes;
+  only unchanged lines use syntax styles. Diff colors/word highlights take precedence,
+  and theme changes reuse metadata without reparsing or document mutation.
+  Diff tabs have separate file/staged identities and immutable snapshots; transfer
+  the active model through Git state on tab switches, never into editable buffers.
+  Commit save/stage-all requires explicit cancel-default confirmation when nothing
+  is staged, guarded buffer saves, and worker-side repository/conflict/index checks.
+  Commit composer wrapping/navigation/mouse mapping must share source byte rows.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.

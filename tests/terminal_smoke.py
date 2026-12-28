@@ -170,6 +170,126 @@ class KeyboardEnhancementTests(unittest.TestCase):
 
 
 class SmokeTests(unittest.TestCase):
+    def test_git_full_file_context_and_automatic_side_by_side(self):
+        with tempfile.TemporaryDirectory(prefix="qued-full-diff-") as directory:
+            root = Path(directory)
+            workspace = root / "repo"
+            workspace.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(workspace), *args], stderr=subprocess.PIPE).decode().strip()
+            git("init", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.hooksPath", str(root / "no-hooks"))
+            doc = workspace / "note.md"
+            original = "".join(f"original line {i}\n" for i in range(60))
+            doc.write_text(original)
+            git("add", ".")
+            git("commit", "-m", "base")
+            saved = original.replace("original line 20", "revised line 20").replace("original line 40", "revised line 40")
+            doc.write_text(saved)
+            app = TerminalApp(doc, root / "config", width=200, working_directory=workspace)
+            self.addCleanup(app.close)
+            app.send(b"\x1b[103;6u", b"M note.md")
+            app.send(b"\x1b[B\x1b[B\r", b"read-only")
+            app.wait_for(b"note.md (diff)")
+            app.wait_for(b"Auto: Inline")  # Actual diff pane, not terminal width.
+            app.send(b"\x1b[H", b"original line 0")
+            app.send(b"\x1b[F", b"original line 59")
+            app.send(b"\x1b[98;6u", b"Auto: Side-by-side")  # Collapse Bot, widening diff.
+            app.send(b"\x1b[H", b"original line 0")
+            app.send(b"n", b"Change 1 of 2")
+            app.send(b"n", b"Change 2 of 2")
+            app.send(b"p", b"Change 1 of 2")
+            app.send(b"\x1b[5;5~", b"revised line 20")  # Ctrl+PageUp: editable tab.
+            app.send(b"\x1b[6;5~", b"Change 1 of 2")  # Diff retained across tab switches.
+            self.assertEqual(doc.read_text(), saved)
+            self.assertTrue(git("status", "--porcelain").startswith("M") or git("status", "--porcelain").startswith(" M"))
+            app.send(b"\x1b", b"Space")
+            app.send(b"\x11")
+            app.finish()
+
+    def test_git_commit_with_nothing_staged_asks_before_saving_and_staging(self):
+        with tempfile.TemporaryDirectory(prefix="qued-confirm-commit-") as directory:
+            root = Path(directory)
+            workspace = root / "repo"
+            workspace.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(workspace), *args], stderr=subprocess.PIPE).decode().strip()
+            git("init", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.hooksPath", str(root / "no-hooks"))
+            doc = workspace / "note.md"
+            doc.write_text("base\n")
+            git("add", ".")
+            git("commit", "-m", "base")
+            unopened = workspace / "other.md"
+            unopened.write_text("unopened\n")
+            app = TerminalApp(doc, root / "config", working_directory=workspace)
+            self.addCleanup(app.close)
+            app.send(b"\x1b[200~local \x1b[201~", b"local")
+            app.send(b"\x1b[103;6u", b"? other.md")
+            app.send(b"\x1b[17~")  # F6: commit composer
+            message = "Commit with explicit consent\n\nBody wraps without changing the submitted message."
+            app.send(b"\x1b[200~" + message.encode() + b"\x1b[201~", b"Commit with")
+            app.send(b"\x1b[13;5u", b"Save & stage all?")
+            self.assertEqual(doc.read_text(), "base\n")
+            self.assertEqual(git("diff", "--cached"), "")
+            app.send(b"\r")  # Cancel, selected by default.
+            app.send(b"\x1b[13;5u", b"Save & stage all?")
+            app.send(b"\x1b[B\r", b"Staging all and committing complete")
+            self.assertEqual(doc.read_text(), "local base\n")
+            self.assertEqual(git("show", "HEAD:other.md"), "unopened")
+            self.assertEqual(git("log", "-1", "--format=%B"), message)
+            self.assertEqual(git("status", "--porcelain"), "")
+            app.send(b"\x11")
+            app.finish()
+
+    def test_git_keyboard_diff_stage_unstage_commit_and_create_branch(self):
+        with tempfile.TemporaryDirectory(prefix="qued-git-") as directory:
+            root = Path(directory)
+            workspace = root / "repo"
+            workspace.mkdir()
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(workspace), *args],
+                    stderr=subprocess.PIPE,
+                ).decode().strip()
+            git("init", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.hooksPath", str(root / "no-hooks"))
+            doc = workspace / "note.md"
+            doc.write_text("saved Unicode 界\n", encoding="utf-8")
+            app = TerminalApp(doc, root / "config", working_directory=workspace)
+            self.addCleanup(app.close)
+            app.send(b"\x1b[103;6u", b"? note.md")  # Ctrl+Shift+G; wait for initial status
+            app.send(b"\x1b[B\x1b[B\r", b"read-only")
+            app.send(b"v", b"Inline")
+            app.send(b"v", b"Side-by-side")
+            app.send(b"v", b"Auto:")
+            app.send(b"X\x1b", b"Space")  # Diff typing is ignored; Escape restores Git focus.
+            app.send(b" ", b"Staging complete")
+            app.send(b"\x1b[A ", b"Unstaging complete")
+            self.assertTrue(git("status", "--porcelain").startswith("??"))
+            app.send(b"\x1b[B ", b"Staging complete")
+            app.send(b"\x1b[17~")  # F6: list -> commit composer
+            app.send(b"\x1b[200~First commit\n\nBody\x1b[201~", b"First commit")
+            app.send(b"\x1b[13;5u", b"Committing complete")  # Ctrl+Enter
+            self.assertEqual(git("log", "-1", "--format=%B"), "First commit\n\nBody")
+            self.assertEqual(git("status", "--porcelain"), "")
+            self.assertEqual(doc.read_text(), "saved Unicode 界\n")
+            app.send(b"\x1b[17~\r", b"Create branch")  # F6 -> controls; branch menu
+            app.send(b"\r", b"Create and switch branch")
+            app.send(b"feature\r", b"Switching branch complete")
+            self.assertEqual(git("branch", "--show-current"), "feature")
+            app.send(b"\x11")
+            app.finish()
+
     def test_sidebar_toggles_preserve_prompt_and_restore_visibility(self):
         with tempfile.TemporaryDirectory(prefix="qued-sidebars-") as directory:
             root = Path(directory)
@@ -432,7 +552,7 @@ class SmokeTests(unittest.TestCase):
             self.assertNotIn("you:", visible)
             self.assertNotIn("/mode agent", visible)
             self.assertIn("draft.md ○ ×", "".join(app.screen[0]))
-            self.assertEqual("".join(app.screen[-2]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
+            self.assertEqual("".join(app.screen[-2][29:]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
             app.send(b"/models ollama::remembered\r", b"Model selected and remembered")
             saved = (root / "state/qued/ui-state.json").read_text()
             self.assertIn('"last_agent":"Blogger"', saved)
@@ -446,7 +566,7 @@ class SmokeTests(unittest.TestCase):
             restarted.send(b"\t", "Blogger Agent · ollama:remembered".encode())
             self.assertNotIn("Blogger", "".join(restarted.screen[-2]))
             self.assertNotIn("Agent", "".join(restarted.screen[0]))
-            self.assertEqual("".join(restarted.screen[-2]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
+            self.assertEqual("".join(restarted.screen[-2][29:]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
             self.assertNotIn("ollama::remembered", "".join(restarted.screen[-2]))
             visible = "\n".join("".join(row) for row in restarted.screen)
             self.assertIn("Blogger Agent · ollama:remembered", visible)

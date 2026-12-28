@@ -130,10 +130,13 @@ fn main() -> Result<()> {
         }
         let mut redraw = app.poll_live();
         redraw |= app.poll_files();
+        redraw |= app.poll_git();
         for tab in &mut app.tabs {
             redraw |= tab.syntax.poll();
         }
-        if app.busy() && animation.elapsed() >= Duration::from_millis(100) {
+        if (app.busy() || app.git.job.is_some())
+            && animation.elapsed() >= Duration::from_millis(100)
+        {
             app.animation_frame = app.animation_frame.wrapping_add(1);
             animation = std::time::Instant::now();
             redraw = true;
