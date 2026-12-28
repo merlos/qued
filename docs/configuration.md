@@ -127,7 +127,7 @@ chat-specific custom binding maps are not implemented.
 | Switch pane | Tab | Switch editor/chat focus; when Bot is hidden, switch editor/Files if Files is visible. Hidden panes never receive focus. |
 | Toggle file sidebar | Ctrl+\\ | Show/hide the launch-directory file tree. |
 | Toggle bot pane | Ctrl+Shift+B or `/bot` | Show and focus Bot, or hide it without cancelling work. `/bot show` and `/bot hide` set visibility explicitly. |
-| Mouse sidebar toggles | Bottom-left Files / bottom-right Bot | Click `<< Files` / `Bot >>` to hide; `>> Files` / `<< Bot` to show. Collapsed Bot displays activity and final status. |
+| Mouse sidebar toggles | Files top-right « / Bot top-left » | Collapse to one-column rails; reverse arrows expand. Collapsed rails are clickable along their height. Bot's bottom symbol shows the current tab's agent status; each tab also has its own status symbol. |
 | Show and focus file sidebar | Ctrl+Shift+E | Reveal the launch-directory file tree. |
 | Collapse / parent in sidebar | Left or Backspace | Collapse the current folder or select its parent within the launch-rooted tree. |
 | Cycle agent/mode | Shift+Tab | Visit every loaded agent/mode pair. |

@@ -67,6 +67,10 @@ they acquire real complexity; do not create empty placeholder hierarchies.
 - Chat mode is read-only. Agent mode may target the complete open document snapshot;
   current selections and pinned snapshots are important context, not edit boundaries.
 - Cancellation must discard generated proposals and prevent late events mutating a new session/document.
+- Tabs own stable UUIDs and in-run agent outcomes. The single live request captures
+  its originating tab UUID; completion/failure/cancellation update only that tab,
+  and edit application validates tab identity as well as snapshot revision/content.
+  Tab indicators and collapsed Bot show per-tab status, not shared notifications.
 - Question drafts stay local/in-memory until submission; batches require explicit summary confirmation. Confirmed answers are context, never file/network permission. Cancellation/timeout must close the questionnaire and discard unfinished drafts.
 - Confirmed question/answer summaries belong before the ongoing agent message;
   rebase its job/selection indices on insertion so spinner, subsequent comments,

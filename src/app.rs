@@ -1,7 +1,7 @@
 pub use crate::explorer::Explorer;
 use crate::{
     config::{AgentMode, Bindings, Config, Credential, Provider, Theme, config_dir},
-    document::{Document, absolute, grapheme_width, next, previous},
+    document::{Document, absolute, display_width, grapheme_width, next, previous},
 };
 use anyhow::{Context, Result, bail};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -119,14 +119,17 @@ pub enum Pending {
     },
 }
 
-fn tab_title_for_mouse(tab: &Tab) -> String {
+pub(crate) fn tab_title_for_mouse(tab: &Tab) -> String {
     let name = tab
         .document
         .path
         .as_ref()
         .and_then(|path| path.file_name())
         .and_then(|name| name.to_str())
-        .unwrap_or("Untitled");
+        .unwrap_or("Untitled")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>();
     let marker = if tab.document.dirty() {
         " ●"
     } else if tab.review.is_some() {
@@ -134,10 +137,21 @@ fn tab_title_for_mouse(tab: &Tab) -> String {
     } else {
         ""
     };
-    format!(" {name}{marker} × ")
+    let suffix = format!("{marker} ○ × ");
+    let limit = 32 - display_width(&suffix) - 1;
+    let mut shortened = String::new();
+    for grapheme in name.graphemes(true) {
+        if display_width(&shortened) + display_width(grapheme) > limit {
+            break;
+        }
+        shortened.push_str(grapheme);
+    }
+    format!(" {shortened}{suffix}")
 }
 
 pub struct Tab {
+    pub id: uuid::Uuid,
+    pub bot_outcome: crate::live::BotOutcome,
     pub document: Document,
     pub proposal: Option<Proposal>,
     pub review: Option<crate::review::Review>,
@@ -150,6 +164,8 @@ pub struct Tab {
 impl Tab {
     fn new(document: Document) -> Self {
         Self {
+            id: uuid::Uuid::new_v4(),
+            bot_outcome: crate::live::BotOutcome::Idle,
             document,
             proposal: None,
             review: None,
@@ -1593,7 +1609,7 @@ impl App {
             self.message("you", input.clone());
             if self.config.model != "mock" {
                 if let Err(e) = self.start_live(&input, false) {
-                    self.live.outcome = crate::live::BotOutcome::Error;
+                    self.set_active_bot_outcome(crate::live::BotOutcome::Error);
                     self.notify(Level::Error, format!("{e:#}"));
                     return;
                 }
@@ -1604,7 +1620,7 @@ impl App {
                     .map(|a| format!(" Attached {} ({} bytes).", a.label, a.text.len()))
                     .unwrap_or_default();
                 self.message("mock", format!("{} is selected.{context} Mock mode is selected. /models <provider::model> enables live AI. /demo previews an uppercase edit; /rewrite <text> previews a replacement.", self.agents[self.agent].name));
-                self.live.outcome = crate::live::BotOutcome::MockDone;
+                self.set_active_bot_outcome(crate::live::BotOutcome::MockDone);
             }
         }
         self.prompt_history.push(input);
@@ -1910,7 +1926,7 @@ impl App {
                     "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |
 | close current tab | Ctrl+W | Close the active tab with confirmation for dirty or pending work. |
 | toggle bot sidebar | Ctrl+Shift+B / `/bot` | Show/focus or hide the bot pane without cancelling its work. |
-| sidebar buttons | Bottom-left Files / bottom-right Bot | Click to hide or show a pane; collapsed Bot shows live activity and final status. |
+| sidebar buttons | Files top-right « / Bot top-left » | Click to collapse; one-column rails show the reverse arrow to expand. Collapsed Bot shows the current tab's agent status at the bottom. |
 | toggle file sidebar | Ctrl+\\ | Show or hide the launch-directory file tree. |
 | show file sidebar | Ctrl+Shift+E | Show and focus the launch-directory file tree. |\n| sidebar collapse / parent | Left / Backspace | Collapse a folder or select its parent within the launch-rooted tree. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
                     self.config.keybindings,
@@ -3521,6 +3537,9 @@ impl App {
             for (index, tab) in self.tabs.iter().enumerate() {
                 let title = tab_title_for_mouse(tab);
                 let width = unicode_width::UnicodeWidthStr::width(title.as_str()).min(32) as u16;
+                if cursor.saturating_add(width) > self.tab_area.right().saturating_sub(1) {
+                    break;
+                }
                 if x >= cursor && x < cursor.saturating_add(width) {
                     let close_start = cursor.saturating_add(width).saturating_sub(2);
                     if x >= close_start {
@@ -3532,7 +3551,7 @@ impl App {
                 }
                 cursor = cursor.saturating_add(width);
             }
-            if x >= cursor {
+            if x >= cursor && x < cursor.saturating_add(3) {
                 self.add_tab();
             }
             return;
@@ -4611,6 +4630,8 @@ mod tests {
         assert!(text.contains("## Chat bindings"));
         assert!(text.contains("## Resolved editor profile: vscode"));
         assert!(text.contains("## Available YAML actions"));
+        assert!(text.contains("Files top-right « / Bot top-left »"));
+        assert!(text.contains("current tab's agent status at the bottom"));
         for action in [
             "left",
             "right",
@@ -4847,7 +4868,12 @@ mod tests {
 
         app.mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
-            column: 79,
+            column: app
+                .tabs
+                .iter()
+                .map(|tab| display_width(&tab_title_for_mouse(tab)) as u16)
+                .sum::<u16>()
+                + 1,
             row: 0,
             modifiers: KeyModifiers::NONE,
         });

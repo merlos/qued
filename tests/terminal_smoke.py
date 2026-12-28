@@ -130,6 +130,18 @@ class TerminalApp:
         if rendered:
             self.wait_for(rendered)
 
+    def wait_for_cell(self, column, row, symbol, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.screen[row][column] == symbol:
+                return
+            ready, _, _ = select.select([self.master], [], [], 0.1)
+            if ready:
+                self.feed(os.read(self.master, 65536))
+            if self.process.poll() is not None:
+                break
+        raise AssertionError(f"Cell ({column}, {row}) did not render {symbol!r}")
+
     def finish(self):
         self.process.wait(timeout=5)
         if self.process.returncode != 0:
@@ -166,23 +178,27 @@ class SmokeTests(unittest.TestCase):
             config = root / "config"
             app = TerminalApp(doc, config, start_in_editor=False)
             self.addCleanup(app.close)
-            self.assertIn("<< Files", "".join(app.screen[-1]))
+            self.assertEqual(app.screen[0][27], "«")
             app.send("draft 界".encode(), "draft 界".encode())
-            app.send(b"\x1b[98;6u", b"<< Bot")  # Ctrl+Shift+B
+            app.send(b"\x1b[98;6u", "«".encode())  # Ctrl+Shift+B
             self.assertFalse(json.loads((root / "state/qued/ui-state.json").read_text())["bot_visible"])
             app.send(b"editor\x13", b"Saved")
             self.assertEqual(doc.read_text(), "editor")
             app.send(b"\x1b[98;6u", b"draft")
-            app.send(b"\x1b[97;6u/bot hide\r", b"<< Bot")  # Replace prompt with command
-            # The bottom-left mouse control remains available when Bot is hidden.
-            app.send(b"\x1b[<0;1;40M\x1b[<0;1;40m", b">> Files")
-            app.send(b"\x1b[<0;1;40M\x1b[<0;1;40m", b"<< Files")
+            app.send(b"\x1b[97;6u/bot hide\r", "«".encode())  # Replace prompt with command
+            # Files has a top-right control and a full-height clickable collapsed rail.
+            app.send(b"\x1b[<0;28;1M\x1b[<0;28;1m", "» draft.md".encode())
+            self.assertEqual(app.screen[0][0], "»")
+            app.send(b"\x1b[<0;1;20M\x1b[<0;1;20m", b"Files")
+            self.assertEqual(app.screen[0][27], "«")
             app.send(b"\x11")
             app.finish()
-            restarted = TerminalApp(doc, config, backend=b"<< Bot", start_in_editor=False)
+            restarted = TerminalApp(doc, config, backend="«".encode(), start_in_editor=False)
             self.addCleanup(restarted.close)
-            self.assertIn("<< Bot", "".join(restarted.screen[-1]))
-            self.assertIn("<< Files", "".join(restarted.screen[-1]))
+            restarted.wait_for_cell(139, 39, "○")
+            self.assertEqual(restarted.screen[1][-1], "«")
+            self.assertEqual(restarted.screen[-1][-1], "○")
+            self.assertEqual(restarted.screen[0][27], "«")
             restarted.send(b"\x1b[98;6u", b"mock")
             restarted.send(b"\x11")
             restarted.finish()
@@ -414,7 +430,7 @@ class SmokeTests(unittest.TestCase):
             visible = "\n".join("".join(row) for row in app.screen)
             self.assertNotIn("you:", visible)
             self.assertNotIn("/mode agent", visible)
-            self.assertIn("draft.md ×", "".join(app.screen[0]))
+            self.assertIn("draft.md ○ ×", "".join(app.screen[0]))
             self.assertEqual("".join(app.screen[-2]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
             app.send(b"/models ollama::remembered\r", b"Model selected and remembered")
             saved = (root / "state/qued/ui-state.json").read_text()
@@ -541,14 +557,15 @@ class LiveSmokeTests(unittest.TestCase):
             )
             self.addCleanup(gate.set)
             app.send(b"Explain\r", b"Thinking")
-            app.send(b"\x1b[98;6u", b"<< Bot")
+            app.send(b"\x1b[98;6u", "«".encode())
             glyphs = set()
             for _ in range(6):
-                app.wait_for(b"Thinking")
+                app.wait_for("«".encode())
                 glyphs.update(c for c in "".join(app.screen[-1]) if "\u2800" <= c <= "\u28ff")
             self.assertGreater(len(glyphs), 1, "collapsed spinner must animate")
             gate.set()
-            app.wait_for(b"Done")
+            app.wait_for("✓".encode())
+            self.assertEqual(app.screen[-1][-1], "✓")
             app.send(b"\x1b[98;6u", b"Completed response")
             self.assertEqual(len(provider.requests), 1)
             self.assertEqual(doc.read_text(), "one\nmiddle\ntwo\n")

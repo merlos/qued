@@ -99,10 +99,12 @@ entering the UI. `qued --help` shows CLI options.
 - Files is visible by default; later launches remember your hide/show choices.
   **Ctrl+\\** toggles the launch-directory sidebar; **Ctrl+Shift+E** shows and focuses
   it. `/files` shows it, and `/files refresh` refreshes folders/Git status.
-- Click the bottom **`<< Files` / `>> Files`** and **`Bot >>` / `<< Bot`** buttons to
-  hide/show either pane. **Ctrl+Shift+B** or `/bot` toggles Bot, preserving its draft,
-  history, and running response. Collapsed Bot reuses the animated rainbow spinner
-  and displays activity or Done/Error/Cancelled; mock completion is labeled.
+- Files spans the full terminal height. Click **`«`** at its top-right or **`»`**
+  at Bot's top-left to collapse a pane into a one-column rail; the reverse arrow
+  expands it. **Ctrl+Shift+B** or `/bot` toggles Bot, preserving its draft,
+  history, and running response. Each tab shows its own agent-status symbol;
+  collapsed Bot shows the current tab's status at the bottom of its rail.
+  Narrow terminals retain the stacked editor/Bot layout.
 - The sidebar has a mouse-resizable divider, open-file accent styling, and Git badges for added, modified, deleted, renamed, untracked, and unresolved files. Unsaved buffer state is not shown in the tree.
 - Expand folders inline with **Right**, collapse/select parent with **Left**, and
   open files with **Enter** or double-click. Select multiple entries with

@@ -103,22 +103,31 @@ not language-specific syntax highlighting.
 Files and Bot are visible by default. Later launches restore your saved hide/show
 choices. The launch-directory tree and chat draft/history remain intact when hidden.
 
-- Click **`<< Files`** at the bottom-left to hide Files, or **`>> Files`** to show it.
+- Files spans the full terminal height, beside tabs, editor, status, and messages.
+  Click **`«`** at its top-right to collapse it, or **`»`** atop its one-column rail to expand it.
   **Ctrl+\\** toggles it; **Ctrl+Shift+E** shows and focuses it.
-- Click **`Bot >>`** at the bottom-right to hide Bot, or **`<< Bot`** to show it.
+- Click **`»`** at Bot's top-left to collapse it, or **`«`** atop its one-column right rail to expand it.
   **Ctrl+Shift+B** toggles it in both profiles without conflicting with Ctrl+B
   formatting. `/bot` is the portable fallback; `/bot show` and `/bot hide` are explicit.
 - Opening Bot focuses its preserved prompt. Hiding Bot moves focus to the editor
   only if Bot was focused; otherwise focus stays where it was. Tab skips hidden
   panes, switching editor/Files when Bot is hidden and Files is visible.
-- Collapsed Bot shows the **same rainbow animated spinner** and Thinking,
-  Streaming, Preparing edit, or waiting labels as the expanded pane. Completion
-  displays **Done**, **Error**, or **Cancelled**; mock replies say **Done (mock)**.
-  New/resumed conversations start at Idle. Unrelated file errors do not change
-  the last bot outcome.
-- These controls use the existing bottom status row, not a narrow sidebar rail.
-  Hidden panes release their space to the editor. The status slot has a fixed
-  width; narrow terminals show just the spinner/status symbol beside `<< Bot`.
+- Each document tab shows its own agent-status symbol, separate from its unsaved
+  marker: **○** idle, an animated spinner working, **✓** done (including offline
+  mock replies), **!** error, or **–** cancelled. Permission/question waits use
+  a yellow spinner. Mock responses remain explicitly labeled offline in chat.
+- Collapsed Bot shows the **current tab's** status at the bottom of its rail.
+  Switching tabs never transfers another tab's activity or completion status.
+  Status remains in memory for this run; new/resumed conversations reset the
+  current tab to Idle. Unrelated file errors do not change agent outcomes.
+- Collapsed rails remain clickable along their height; the rest of their pane's
+  space returns to the editor. The bottom rows contain document status and messages,
+  not toggle buttons. At very small terminal heights, statistics may be clipped
+  to preserve a usable editor and prompt. Narrow terminals keep Bot stacked below
+  the editor when expanded.
+- There is still only one live request and a shared conversation/prompt. An edit
+  finishing while another tab is active is rejected as stale rather than applied
+  to that other document; return to the originating tab before completion.
 - Hiding Bot does **not** cancel a response or approve any tool. Permission and
   question popups remain visible and require the usual explicit decisions.
 

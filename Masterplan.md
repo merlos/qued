@@ -101,12 +101,19 @@ to protect open documents. Copy/move uses exclusive creation and copy-before-rem
 dirty/review and active-agent guards protect editor state and successful moves rebase
 tab paths. Deletion is explicit, permanent and Cancel-default. Symlink copy/move,
 trash/filesystem undo and full metadata preservation remain future improvements.
-Both panes start visible, with bottom-edge toggles occupying the existing status
-row. Ctrl+Shift+B and `/bot` toggle the bot pane without losing prompt/history or
-cancelling generation. Hidden Bot reuses the same spinner frames, hue cycle and
-activity state; terminal outcomes are typed, in-run state, not inferred from generic
-notifications or persisted transcripts. Hidden panes release editor space and
-clear stale hitboxes; question/permission overlays remain independent of visibility.
+Both panes start visible. Files spans the full terminal height outside the vertical
+tabs/content/status layout. Top-corner «/» controls collapse panes to clickable
+one-column rails, leaving document status and messages free of toggle buttons.
+Ctrl+Shift+B and `/bot` toggle Bot without losing prompt/history or cancelling
+generation. Each tab owns a stable UUID and typed in-run agent outcome; the single
+live request captures its originating tab UUID. Tab indicators and collapsed Bot's
+bottom indicator share rendering, with Bot showing only the current tab's status.
+Working uses the existing spinner/hue cycle; permission/question waits are yellow.
+Completion/failure/cancellation update the originating tab even after reindexing,
+and snapshot application also checks tab identity to reject cross-tab edits.
+Conversation/prompt and the one-request limit remain shared; per-tab conversations
+and concurrent agents are not part of this change. Hidden content releases editor
+space and clears stale hitboxes; overlays remain independent of visibility.
 Agent, per-agent mode, model, file sidebar visibility/width and bot visibility are
 remembered in private versioned UI state; YAML remains configuration/default state.
 Remaining: custom theme files, key-sequence support, comprehensive key validation,
