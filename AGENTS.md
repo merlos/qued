@@ -15,6 +15,12 @@ library. Never imply mock responses are live AI or every provider is account-tes
 - `src/document.rs`: Unicode-aware document operations, history, safe file handling.
 - `src/explorer.rs`: lazy launch-rooted file tree, multi-selection, separate file clipboard,
   keyboard/mouse actions and prompts, anchored background file management and tab-path updates.
+- `src/git.rs`: user-driven launch-repository source control, exact status paths,
+  serialized bounded noninteractive background commands, diffs, commit drafts,
+  branch/remote menus, and sidebar focus/selection. Git is not an agent tool.
+  Never silently save/stage, autostash, force-push, or discard buffers;
+  worktree-changing commands require saved/review-free tabs and capture UUID/revision
+  for clean-buffer reload with retained undo. Render Git only in `src/ui.rs`.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.

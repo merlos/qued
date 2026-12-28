@@ -2025,6 +2025,7 @@ dependencies = [
  "crossterm",
  "futures",
  "genai",
+ "libc",
  "pulldown-cmark",
  "ratatui",
  "reqwest",

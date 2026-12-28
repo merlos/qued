@@ -32,6 +32,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/cd", "Change workspace: /cd <path>"),
     ("/ls", "List files: /ls [path]"),
     ("/files", "Open file explorer"),
+    (
+        "/git",
+        "Show source control: /git [refresh|fetch|pull|push|sync|branches|commit]",
+    ),
     ("/bot", "Toggle bot pane: /bot [show|hide|toggle]"),
     ("/save", "Save: /save [path]"),
     ("/open", "Open/create: /open <path>"),
@@ -329,6 +333,7 @@ pub struct App {
     pub bot_toggle_area: Rect,
     pub launch_root: PathBuf,
     pub git_status: std::collections::BTreeMap<String, String>,
+    pub git: crate::git::State,
     pub ui_state: crate::storage::UiState,
     pub pending: Option<Pending>,
     pub save_prompt: Option<SavePrompt>,
@@ -439,6 +444,7 @@ impl App {
     }
 
     fn restore_tab(&mut self, index: usize) {
+        self.git.diff = None;
         if index >= self.tabs.len() || index == self.active_tab {
             return;
         }
@@ -484,6 +490,9 @@ impl App {
     }
 
     pub fn activate_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.git.diff = None;
+        }
         if index < self.tabs.len() && index != self.active_tab {
             self.restore_tab(index);
         }
@@ -554,6 +563,7 @@ impl App {
     }
 
     pub fn add_tab(&mut self) {
+        self.git.diff = None;
         self.save_active_tab();
         self.acknowledge_active_bot_completion();
         self.previous_tab = Some(self.active_tab);
@@ -664,6 +674,7 @@ impl App {
             bot_toggle_area: Rect::default(),
             launch_root: workspace.clone(),
             git_status: std::collections::BTreeMap::new(),
+            git: crate::git::State::default(),
             ui_state: crate::storage::UiState::default(),
             pending: None,
             save_prompt: None,
@@ -784,7 +795,7 @@ impl App {
         }
     }
 
-    fn save_ui_state(&mut self) {
+    pub(crate) fn save_ui_state(&mut self) {
         self.ui_state.schema_version = 1;
         self.ui_state.sidebar_visible = Some(self.sidebar_visible);
         self.ui_state.sidebar_width = Some(self.sidebar_width);
@@ -913,6 +924,13 @@ impl App {
     }
 
     fn key_inner(&mut self, key: KeyEvent) {
+        if self.git_worktree_busy() {
+            self.notify(
+                Level::Warning,
+                "Git is changing the working tree; wait before editing or leaving",
+            );
+            return;
+        }
         if self.file_job.is_some() {
             self.notify(Level::Warning, "File operation in progress; please wait");
             return;
@@ -960,6 +978,10 @@ impl App {
         }
         if self.file_menu.is_some() {
             self.file_menu_key(key);
+            return;
+        }
+        if self.git.menu.is_some() || self.git.branch_prompt.is_some() {
+            self.git_popup_key(key);
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -1017,6 +1039,8 @@ impl App {
             && key.modifiers.contains(KeyModifiers::SHIFT)
             && matches!(key.code, KeyCode::Char('e' | 'E'))
         {
+            self.git.tab = crate::git::SidebarTab::Files;
+            self.git.area = crate::git::Area::List;
             self.sidebar_visible = true;
             if let Err(error) = self.show_explorer(self.launch_root.clone()) {
                 self.notify(Level::Error, format!("Cannot open file tree: {error:#}"));
@@ -1024,7 +1048,18 @@ impl App {
             self.refresh_git_status();
             return;
         }
+        if ctrl
+            && key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('g' | 'G'))
+        {
+            self.show_git();
+            return;
+        }
         if ctrl && key.code == KeyCode::Char('q') {
+            if self.git_mutating() {
+                self.notify(Level::Warning, "Wait for the Git operation before quitting");
+                return;
+            }
             self.request(Pending::Quit);
             return;
         }
@@ -1046,7 +1081,11 @@ impl App {
             self.permission_key(key);
             return;
         }
-        if (self.proposal.is_some() || self.review.is_some()) && self.change_review_key(key) {
+        if !(self.focus == Focus::Files && self.git.tab == crate::git::SidebarTab::Git)
+            && self.git.diff.is_none()
+            && (self.proposal.is_some() || self.review.is_some())
+            && self.change_review_key(key)
+        {
             return;
         }
         if ctrl && key.code == KeyCode::BackTab {
@@ -1089,9 +1128,10 @@ impl App {
             self.focus = Focus::Editor;
         }
         match self.focus {
+            Focus::Editor if self.git.diff.is_some() => self.git_diff_key(key),
             Focus::Editor => self.editor_key(key),
             Focus::Chat => self.chat_key(key),
-            Focus::Files => self.explorer_key(key),
+            Focus::Files => self.sidebar_key(key),
         }
     }
 
@@ -1540,7 +1580,7 @@ impl App {
     }
 
     fn paste_inner(&mut self, text: &str) {
-        if self.file_job.is_some() {
+        if self.file_job.is_some() || self.git_worktree_busy() {
             return;
         }
         if self.file_prompt.is_some() {
@@ -1571,6 +1611,20 @@ impl App {
             || self.agent_picker.is_some()
             || self.recovery_picker.is_some()
         {
+            return;
+        }
+        if self.git.menu.is_some() || self.git.branch_prompt.is_some() {
+            self.git_popup_paste(text);
+            return;
+        }
+        if self.focus == Focus::Files
+            && self.git.tab == crate::git::SidebarTab::Git
+            && self.git.area == crate::git::Area::Composer
+        {
+            crate::git::insert_message(&mut self.git.message, text);
+            return;
+        }
+        if self.focus == Focus::Editor && self.git.diff.is_some() {
             return;
         }
         if self.focus == Focus::Editor {
@@ -1772,6 +1826,8 @@ impl App {
                 );
             }
             "/files" => {
+                self.git.tab = crate::git::SidebarTab::Files;
+                self.git.area = crate::git::Area::List;
                 if arg == Some("refresh") {
                     if let Some(tree) = &mut self.explorer {
                         tree.refresh()?;
@@ -1963,6 +2019,20 @@ impl App {
                 self.follow_editor = true;
                 self.notify(Level::Success, "Replace-all complete; Ctrl+Z undoes it");
             }
+            "/git" => {
+                use crate::git::Operation;
+                match args.get(1).map(String::as_str) {
+                    None => self.show_git(),
+                    Some("refresh") => self.refresh_git_status(),
+                    Some("fetch") => self.start_git(Operation::Fetch),
+                    Some("pull") => self.start_git(Operation::Pull),
+                    Some("push") => self.git_control(2),
+                    Some("sync") => self.start_git(Operation::Sync),
+                    Some("branches") => self.git_branches_menu(),
+                    Some("commit") => self.git_commit(),
+                    _ => bail!("Usage: /git [refresh|fetch|pull|push|sync|branches|commit]"),
+                }
+            }
             "/keys" => {
                 let mut text = format!(
                     "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |
@@ -1970,6 +2040,8 @@ impl App {
 | toggle bot sidebar | Ctrl+Shift+B / `/bot` | Show/focus or hide the bot pane without cancelling its work. |
 | sidebar buttons | Files top-right « / Bot top-left » | Click to collapse; padded rails show the reverse arrow to expand. Collapsed Bot shows the current tab's agent status at the bottom, above document status and messages. |
 | toggle file sidebar | Ctrl+\\ | Show or hide the launch-directory file tree. |
+| show Git sidebar | Ctrl+Shift+G / `/git` | Show source control and focus changed files. |
+| sidebar focus area | F6 | Cycle sidebar tabs, list, Git composer and bottom controls. |
 | show file sidebar | Ctrl+Shift+E | Show and focus the launch-directory file tree. |\n| sidebar collapse / parent | Left / Backspace | Collapse a folder or select its parent within the launch-rooted tree. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
                     self.config.keybindings,
                     self.config.keybindings
@@ -1992,6 +2064,10 @@ impl App {
                 }
                 text.push_str("\n## File sidebar bindings (both profiles; sidebar focus only)\n| Action | Keybinding | Description |\n|---|---|---|\n");
                 for (action, key, description) in crate::explorer::KEYS {
+                    text.push_str(&format!("| {action} | {key} | {description} |\n"));
+                }
+                text.push_str("\n## Git sidebar bindings (both profiles; context-specific)\n| Action | Keybinding | Description |\n|---|---|---|\n");
+                for (action, key, description) in crate::git::KEYS {
                     text.push_str(&format!("| {action} | {key} | {description} |\n"));
                 }
                 self.message("keys", text);
@@ -3198,6 +3274,10 @@ impl App {
         }
     }
     pub(crate) fn request(&mut self, operation: Pending) {
+        if matches!(operation, Pending::Quit) && self.git_mutating() {
+            self.notify(Level::Warning, "Wait for the Git operation before quitting");
+            return;
+        }
         if self.document.dirty() || self.proposal.is_some() || self.review.is_some() || self.busy()
         {
             self.pending = Some(operation);
@@ -3450,47 +3530,7 @@ impl App {
     }
 
     pub fn refresh_git_status(&mut self) {
-        if !self.sidebar_visible {
-            return;
-        }
-        let Ok(output) = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&self.launch_root)
-            .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
-            .output()
-        else {
-            return;
-        };
-        if !output.status.success() {
-            return;
-        }
-        // Git status is refreshed synchronously on explicit refresh/show in this
-        // first implementation. Rendering never invokes Git or filesystem I/O.
-        let mut statuses = std::collections::BTreeMap::new();
-        let fields = output.stdout.split(|byte| *byte == 0);
-        for record in fields {
-            if record.len() < 4 || record[2] != b' ' {
-                continue;
-            }
-            let status = String::from_utf8_lossy(&record[..2]).into_owned();
-            let path = String::from_utf8_lossy(&record[3..]).trim().to_string();
-            if !path.is_empty() {
-                let badge = if status.contains('U') || status.contains('A') && status.contains('A')
-                {
-                    if status.contains('U') { "U" } else { "A" }
-                } else if status.contains('D') {
-                    "D"
-                } else if status.contains('R') {
-                    "R"
-                } else if status == "??" {
-                    "?"
-                } else {
-                    "M"
-                };
-                statuses.insert(path, badge.to_string());
-            }
-        }
-        self.git_status = statuses;
+        self.start_git(crate::git::Operation::Refresh);
     }
 
     pub fn mouse(&mut self, event: MouseEvent) {
@@ -3500,7 +3540,7 @@ impl App {
     }
 
     fn mouse_inner(&mut self, event: MouseEvent) {
-        if self.file_job.is_some() {
+        if self.file_job.is_some() || self.git_worktree_busy() {
             return;
         }
         if self.live.question.is_some() && self.pending.is_none() && self.save_prompt.is_none() {
@@ -3552,6 +3592,10 @@ impl App {
         }
         if self.file_menu.is_some() {
             self.file_menu_mouse(event);
+            return;
+        }
+        if self.git.menu.is_some() || self.git.branch_prompt.is_some() {
+            self.git_popup_mouse(event);
             return;
         }
         if self.focus == Focus::Chat
@@ -3692,10 +3736,22 @@ impl App {
             return;
         }
         if self.sidebar_visible && self.sidebar_area.contains((x, y).into()) {
-            self.explorer_mouse(event);
+            self.sidebar_mouse(event);
             return;
         }
         if self.editor_area.contains((x, y).into()) {
+            if let Some(diff) = &mut self.git.diff {
+                match event.kind {
+                    MouseEventKind::ScrollDown => {
+                        diff.scroll =
+                            (diff.scroll + 3).min(diff.text.lines().count().saturating_sub(1))
+                    }
+                    MouseEventKind::ScrollUp => diff.scroll = diff.scroll.saturating_sub(3),
+                    MouseEventKind::Down(MouseButton::Left) => self.focus = Focus::Editor,
+                    _ => {}
+                }
+                return;
+            }
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 self.chat_drag = None;
                 self.sync_review();

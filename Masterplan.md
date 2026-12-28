@@ -101,6 +101,25 @@ large-file performance, broader filesystem metadata preservation and live change
 
 ### 3. Navigation/customization — sidebar implementation complete
 
+Source control shares the full-height left sidebar as Files/Git tabs.
+`git` owns typed repository snapshots, NUL-delimited exact-path status parsing,
+serialized background Git CLI commands, diff snapshots, contextual keyboard/mouse
+actions, menus and the in-memory commit draft. `ui` renders both views and their
+pinned branch/pull/push/sync strip without I/O; `main` polls completions.
+The launch-directory repository is the single target, including full status
+from subfolders. The first version provides file/selection/section stage/unstage,
+staged-only commits, local branch switch/create, remote publish, explicit fetch,
+fast-forward-only pull, non-force push, and fetch→pull→push sync stopping on failure.
+Local status refreshes while visible; remote fetch is never automatic.
+Worktree-changing commands require saved buffers and completed agent/review work
+and block input. Captured UUID/revision disk snapshots reload only unchanged saved
+tabs, retaining prior text in undo; removed/unreadable files remain buffered.
+Existing Git credentials/hooks/signing are reused without credential persistence
+or interactive prompts. Output and per-command execution time are bounded.
+F6 navigates sidebar areas; existing pane/document/agent shortcuts are unchanged.
+Next: hunk staging, stash/history/amend, explicit discard, conflict resolution,
+remote configuration, and multi/nested-repository management.
+
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and
@@ -115,7 +134,7 @@ trash/filesystem undo and full metadata preservation remain future improvements.
 Both panes start visible. Files spans the full terminal height outside the vertical
 tabs/content/status layout. Top-corner «/» controls collapse panes to clickable
 three-column rails with one blank column on either side of the symbols, using
-the original pane background. The Files header simply says Files. The Bot rail
+the original pane background. The sidebar header offers Files/Git tabs. The Bot rail
 ends with the editor/content region, above the full-width document status and
 messages, leaving these rows free of toggle buttons.
 Ctrl+Shift+B and `/bot` toggle Bot without losing prompt/history or cancelling

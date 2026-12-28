@@ -5,6 +5,7 @@ pub mod credentials;
 pub mod document;
 pub mod edits;
 pub mod explorer;
+pub mod git;
 pub mod live;
 pub mod provider;
 pub mod questions;

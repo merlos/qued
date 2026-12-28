@@ -125,6 +125,9 @@ closing the current tab in both profiles; a YAML `ctrl+w` override is ignored an
 omitted from the resolved editor bindings. Ctrl+Shift+B is similarly reserved for
 bot-pane visibility; `ctrl+shift+b` overrides are ignored. Multi-key chords and
 chat-specific custom binding maps are not implemented.
+Ctrl+Shift+E and Ctrl+Shift+G are also reserved for Files/Git; matching YAML
+editor overrides are ignored. Sidebar actions are fixed, context-specific bindings
+in both profiles, not additional YAML editor actions.
 
 ### Global, pane, chat, and tab bindings
 
@@ -135,6 +138,8 @@ chat-specific custom binding maps are not implemented.
 | Toggle bot pane | Ctrl+Shift+B or `/bot` | Show and focus Bot, or hide it without cancelling work. `/bot show` and `/bot hide` set visibility explicitly. |
 | Mouse sidebar toggles | Files top-right « / Bot top-left » | Collapse to three-column rails with one column of padding on each side; reverse arrows expand. Arrows match the pane background. Rails are clickable along their height. Bot's bottom symbol shows the current tab's agent status above full-width document status/messages; each tab also has its own status symbol. |
 | Show and focus file sidebar | Ctrl+Shift+E | Reveal the launch-directory file tree. |
+| Show and focus Git sidebar | Ctrl+Shift+G or `/git` | Reveal Git and focus changed files for the launch-root repository. |
+| Sidebar focus area | F6 (sidebar focus) | Cycle Files/Git tabs, list, Git commit composer, and bottom controls. Left/Right selects tabs or controls when focused; Enter activates. |
 | Collapse / parent in sidebar | Left or Backspace | Collapse the current folder or select its parent within the launch-rooted tree. |
 | Cycle agent/mode | Shift+Tab | Visit every loaded agent/mode pair. |
 | Cycle current mode | Ctrl+G | Cycle only the current agent's modes. |
@@ -185,6 +190,37 @@ the editor and prompt keep their existing text behavior.
 The context menu also offers **New file**. Copy, cut, paste, duplicate, rename,
 delete, new file/folder, and refresh use the same actions as the keyboard.
 
+### Git sidebar bindings
+
+These fixed bindings apply in **both profiles**, only in the indicated Git context.
+Tab still switches main panes, Ctrl+Tab switches document tabs, and Shift+Tab
+cycles agent/mode pairs. F6 navigates within the sidebar instead.
+
+| Action | Keybinding | Description |
+|---|---|---|
+| Show Git | Ctrl+Shift+G | Show the sidebar, select Git and focus changes. |
+| Sidebar focus area | F6 | Cycle tabs → list → commit composer → bottom controls. Files skips the composer. |
+| Select sidebar tab / bottom control | Left / Right | Select when the tabs or controls have focus; Enter activates a control. |
+| Navigate changes | Up / Down / Home / End / PageUp / PageDown | Navigate section headers and changed files. |
+| Expand / collapse section | Right / Left | Expand/collapse the current section. |
+| Range selection | Shift+Up / Shift+Down | Select files within one section. |
+| Toggle selection | Ctrl+Space | Toggle the current file. |
+| Stage / unstage | Space | Stage selected Changes or unstage selected Staged Changes. On a section header, toggle expansion only. |
+| Inspect diff | Enter | Open a read-only staged/unstaged diff; a section header toggles expansion. |
+| Commit staged | Ctrl+Enter (commit composer only) | Commit staged changes; message and staged changes are required, conflicts block commit. |
+| Message newline | Enter (commit composer) | Insert a newline; pasted text never submits. |
+| Message editing | Arrows / Home / End / Shift+arrows / Ctrl+A/C/X/V/Z/Y | Edit Unicode text with selection, internal clipboard, and undo/redo. |
+| Refresh local status | F5 | Refresh without network access. |
+| Context menu | Shift+F10 / right-click | File, section, or repository actions; includes Stage All/Unstage All, Commit, Fetch, Pull, Push and Sync. |
+| Clear / leave | Escape | Close menu/diff, clear multi-selection, or return to editor; retain commit draft. |
+| Diff navigation | Up / Down / PageUp / PageDown / Home / End | Scroll the read-only diff. Enter opens the editable file; Escape returns to Git. |
+| Mouse selection | Click / Ctrl+click / Shift+click | Inspect a file, toggle selection, or select a range. Modified clicks do not open diffs. |
+| Mouse actions | Click [+]/[−], branch name, ↓, ↑, or ⟳ | Stage/unstage, open branch actions, pull, push/publish, or sync. Section [+]/[−] acts on the whole section. |
+
+Ctrl+Enter in the editor retains its live-review Keep action; Git composer focus
+does not resolve document review. The Commit button and context menu provide a
+fallback when a terminal cannot distinguish Ctrl+Enter.
+
 ### Available YAML editor actions
 
 | Action | Description |
@@ -224,6 +260,8 @@ reject the profile. `/keys` shows resolved bindings.
 |---|---|
 | Close current tab (global) | Ctrl+W |
 | Toggle bot pane (global) | Ctrl+Shift+B |
+| Show Files / Git (global) | Ctrl+Shift+E / Ctrl+Shift+G |
+| Sidebar focus area (sidebar only) | F6 |
 | `home` | Ctrl+A |
 | `end` | Ctrl+E |
 | `bold` | Ctrl+B |
@@ -241,6 +279,8 @@ reject the profile. `/keys` shows resolved bindings.
 |---|---|
 | Close current tab (global) | Ctrl+W |
 | Toggle bot pane (global) | Ctrl+Shift+B |
+| Show Files / Git (global) | Ctrl+Shift+E / Ctrl+Shift+G |
+| Sidebar focus area (sidebar only) | F6 |
 | `bold_or_left` | Ctrl+B |
 | `right` | Ctrl+F |
 | `up` | Ctrl+P |

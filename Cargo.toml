@@ -55,3 +55,4 @@ tree-sitter-md = "0.5"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
+libc = "0.2"
