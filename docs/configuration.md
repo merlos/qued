@@ -33,7 +33,7 @@ saved immediately and restored on the next launch; a removed custom agent falls
 back to Planner. A pristine environment starts with Planner in Agent mode. After
 the user selects a mode, that saved selection is restored as before. Other agents
 without a saved mode default to read-only Chat mode.
-Remembered interface state—agent, per-agent mode, model, sidebar visibility/width, and expanded folders—is stored separately in `ui-state.json` under the platform state directory (`$XDG_STATE_HOME/qued` or `~/.local/state/qued` on Linux). This is independent of conversation persistence and conversation files. `config.yaml` values remain startup defaults.
+Remembered interface state—agent, per-agent mode, model, file sidebar visibility/width, and bot pane visibility—is stored separately in `ui-state.json` under the platform state directory (`$XDG_STATE_HOME/qued` or `~/.local/state/qued` on Linux). Both panes are visible by default; saved visibility choices override those defaults. Folder expansion and bot completion status stay in memory for the current run. This is independent of conversation persistence and conversation files. `config.yaml` values remain startup defaults.
 
 Live Agent mode automatically applies and saves completed edits before Keep/Undo
 review, including existing unsaved text. There is no approval-before-save option.
@@ -114,17 +114,22 @@ Built-in profiles are loaded first, then overrides. A custom profile starts from
 the vscode-style bindings. Keys use lower-case names and modifiers in
 `ctrl+alt+shift+key` order; printable characters and arrow/home/end/delete/backspace
 names are supported by event normalization. Global Ctrl+S, Ctrl+Q and Tab are
-reserved and cannot be overridden by editor bindings. Multi-key chords and
+reserved and cannot be overridden by editor bindings. Ctrl+W is also reserved for
+closing the current tab in both profiles; a YAML `ctrl+w` override is ignored and
+omitted from the resolved editor bindings. Ctrl+Shift+B is similarly reserved for
+bot-pane visibility; `ctrl+shift+b` overrides are ignored. Multi-key chords and
 chat-specific custom binding maps are not implemented.
 
 ### Global, pane, chat, and tab bindings
 
 | Action | Keybinding | Description |
 |---|---|---|
-| Switch pane | Tab | Switch between editor and chat. |
+| Switch pane | Tab | Switch editor/chat focus; when Bot is hidden, switch editor/Files if Files is visible. Hidden panes never receive focus. |
 | Toggle file sidebar | Ctrl+\\ | Show/hide the launch-directory file tree. |
+| Toggle bot pane | Ctrl+Shift+B or `/bot` | Show and focus Bot, or hide it without cancelling work. `/bot show` and `/bot hide` set visibility explicitly. |
+| Mouse sidebar toggles | Bottom-left Files / bottom-right Bot | Click `<< Files` / `Bot >>` to hide; `>> Files` / `<< Bot` to show. Collapsed Bot displays activity and final status. |
 | Show and focus file sidebar | Ctrl+Shift+E | Reveal the launch-directory file tree. |
-| Parent folder in sidebar | Left or Backspace | Return to the parent folder, up to the launch directory. |
+| Collapse / parent in sidebar | Left or Backspace | Collapse the current folder or select its parent within the launch-rooted tree. |
 | Cycle agent/mode | Shift+Tab | Visit every loaded agent/mode pair. |
 | Cycle current mode | Ctrl+G | Cycle only the current agent's modes. |
 | Save | Ctrl+S | Save the active document. |
@@ -135,7 +140,7 @@ chat-specific custom binding maps are not implemented.
 | Previously active tab | Alt+0 | Return to the previously active tab. |
 | Select tab | Alt+1–Alt+8 | Select a numbered tab. |
 | Select last tab | Alt+9 | Select the last tab. |
-| Close tab | Click × or `/tab close [number]` | Close a tab, with confirmation for dirty/pending work. |
+| Close tab | Ctrl+W, click ×, or `/tab close [number]` | Close a tab, with confirmation for dirty/pending work. Ctrl+W closes the current tab from any pane. |
 | Submit chat | Enter | Submit the composer. |
 | Insert chat newline | Ctrl+J or Shift+Enter | Insert a newline. |
 | Complete chat command | Tab | Complete a slash command without submitting. |
@@ -143,6 +148,36 @@ chat-specific custom binding maps are not implemented.
 | Delete prompt to end | Ctrl+K | Delete from cursor to line end. |
 | Select prompt text | Shift+Arrows or mouse drag | Extend/create prompt selection. |
 | Select all prompt/message | Ctrl+Shift+A | Select all prompt text or clicked message text. |
+
+### File sidebar bindings
+
+These fixed bindings apply in **both VS Code and Emacs profiles**, only while
+the file sidebar is focused. They are not YAML editor actions; Ctrl+C/X/V in
+the editor and prompt keep their existing text behavior.
+
+| Action | Keybinding | Description |
+|---|---|---|
+| Navigate | Up / Down / Home / End / PageUp / PageDown | Move between visible entries. |
+| Expand | Right | Expand a folder or select its first child. |
+| Collapse / parent | Left / Backspace | Collapse a folder or select its parent. |
+| Open / toggle | Enter | Open a file or toggle a folder. |
+| Range selection | Shift+Up / Shift+Down | Extend selection across visible entries. |
+| Toggle selection | Ctrl+Space | Toggle the current entry. |
+| Select all | Ctrl+A | Select all visible entries. |
+| Copy / cut / paste | Ctrl+C / Ctrl+X / Ctrl+V | Use the separate internal file clipboard. |
+| Duplicate | Ctrl+D | Create a uniquely named sibling copy. |
+| Rename | F2 | Rename one selected entry. |
+| Delete | Delete | Confirm permanent recursive deletion; Cancel is default. |
+| New folder | Ctrl+Shift+N | Enter a new folder name. |
+| Refresh | F5 | Refresh the tree and Git badges. |
+| Context menu | Shift+F10 / right-click | Open actions; arrows/Enter choose and Escape closes. |
+| Clear / leave | Escape | Clear multi-selection, otherwise focus the editor. |
+| Mouse selection | Click / Ctrl+click / Shift+click | Select one, toggle, or select a range. |
+| Mouse open / expand | Double-click / click folder arrow | Open a file or toggle a folder. |
+| Mouse scroll | Wheel | Scroll without changing selection. |
+
+The context menu also offers **New file**. Copy, cut, paste, duplicate, rename,
+delete, new file/folder, and refresh use the same actions as the keyboard.
 
 ### Available YAML editor actions
 
@@ -181,6 +216,8 @@ reject the profile. `/keys` shows resolved bindings.
 
 | Action | Keybinding |
 |---|---|
+| Close current tab (global) | Ctrl+W |
+| Toggle bot pane (global) | Ctrl+Shift+B |
 | `home` | Ctrl+A |
 | `end` | Ctrl+E |
 | `bold` | Ctrl+B |
@@ -196,6 +233,8 @@ reject the profile. `/keys` shows resolved bindings.
 
 | Action | Keybinding |
 |---|---|
+| Close current tab (global) | Ctrl+W |
+| Toggle bot pane (global) | Ctrl+Shift+B |
 | `bold_or_left` | Ctrl+B |
 | `right` | Ctrl+F |
 | `up` | Ctrl+P |
@@ -206,7 +245,7 @@ reject the profile. `/keys` shows resolved bindings.
 | `delete` | Ctrl+D |
 | `backspace` | Ctrl+H |
 | `mark` | Ctrl+Space |
-| `cut` | Ctrl+W |
+| `cut` | Ctrl+X |
 | `copy` | Alt+W |
 | `paste` | Ctrl+Y |
 | `undo` | Ctrl+Z |

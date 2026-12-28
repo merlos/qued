@@ -129,6 +129,7 @@ fn main() -> Result<()> {
             break;
         }
         let mut redraw = app.poll_live();
+        redraw |= app.poll_files();
         if app.busy() && animation.elapsed() >= Duration::from_millis(100) {
             app.animation_frame = app.animation_frame.wrapping_add(1);
             animation = std::time::Instant::now();

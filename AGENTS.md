@@ -13,6 +13,8 @@ library. Never imply mock responses are live AI or every provider is account-tes
 - `src/app.rs`: application state, actions, commands, context, embedded/default and custom agents, mock proposals.
 - `assets/agents/*.md`: built-in YAML-frontmatter Markdown agent definitions; `build.rs` embeds all files in filename/picker/rotation order. Numbered filenames preserve the built-in order.
 - `src/document.rs`: Unicode-aware document operations, history, safe file handling.
+- `src/explorer.rs`: lazy launch-rooted file tree, multi-selection, separate file clipboard,
+  keyboard/mouse actions and prompts, anchored background file management and tab-path updates.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.

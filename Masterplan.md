@@ -3,6 +3,8 @@
 ## Product decisions
 
 - Rust terminal application with multiple open UTF-8 documents represented as tabs.
+- Ctrl+W closes the current tab globally with dirty/pending-work confirmation;
+  closing the last tab leaves an unnamed document. Emacs Cut uses Ctrl+X.
 - Application, executable, release archive, and configuration/state directory name: `qued`.
 - Default theme: Catppuccin-inspired Mocha; contrasting daylight theme.
 - Preserve Markdown syntax in the editor; this is not a rich-text preview.
@@ -91,10 +93,24 @@ large-file performance, broader filesystem metadata preservation and live change
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and
-folder navigation. Agent, per-agent mode, model, sidebar visibility and width are
+lazy inline folder expansion, multi-selection and keyboard/mouse file management.
+The explorer module owns the visible tree, separate file clipboard, context menu,
+name/delete prompts and anchored filesystem operations. Recursive effects run on a
+worker thread, with the event loop polling completion and temporarily blocking input
+to protect open documents. Copy/move uses exclusive creation and copy-before-remove;
+dirty/review and active-agent guards protect editor state and successful moves rebase
+tab paths. Deletion is explicit, permanent and Cancel-default. Symlink copy/move,
+trash/filesystem undo and full metadata preservation remain future improvements.
+Both panes start visible, with bottom-edge toggles occupying the existing status
+row. Ctrl+Shift+B and `/bot` toggle the bot pane without losing prompt/history or
+cancelling generation. Hidden Bot reuses the same spinner frames, hue cycle and
+activity state; terminal outcomes are typed, in-run state, not inferred from generic
+notifications or persisted transcripts. Hidden panes release editor space and
+clear stale hitboxes; question/permission overlays remain independent of visibility.
+Agent, per-agent mode, model, file sidebar visibility/width and bot visibility are
 remembered in private versioned UI state; YAML remains configuration/default state.
 Remaining: custom theme files, key-sequence support, comprehensive key validation,
-hot reload, richer configuration merging, lazy tree expansion and nested-repo refresh.
+hot reload, richer configuration merging and nested-repo refresh.
 
 Shift+Tab rotates the loaded agent list crossed with the central `AgentMode::ALL`
 order, visiting every mode before advancing agents. Custom agents join automatically;

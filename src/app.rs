@@ -1,3 +1,4 @@
+pub use crate::explorer::Explorer;
 use crate::{
     config::{AgentMode, Bindings, Config, Credential, Provider, Theme, config_dir},
     document::{Document, absolute, grapheme_width, next, previous},
@@ -31,6 +32,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/cd", "Change workspace: /cd <path>"),
     ("/ls", "List files: /ls [path]"),
     ("/files", "Open file explorer"),
+    ("/bot", "Toggle bot pane: /bot [show|hide|toggle]"),
     ("/save", "Save: /save [path]"),
     ("/open", "Open/create: /open <path>"),
     (
@@ -104,19 +106,6 @@ pub struct ProposalHunk {
     pub replacement: String,
     pub included: bool,
     pub resolved: bool,
-}
-pub struct Entry {
-    pub path: PathBuf,
-    pub name: String,
-    pub directory: bool,
-}
-pub struct Explorer {
-    pub path: PathBuf,
-    pub entries: Vec<Entry>,
-    pub selected: usize,
-    pub scroll: usize,
-    pub depth: Vec<usize>,
-    pub expanded: std::collections::BTreeSet<PathBuf>,
 }
 #[derive(Clone)]
 pub enum Pending {
@@ -301,11 +290,21 @@ pub struct App {
     pub review_buttons: Vec<(Rect, usize, bool)>,
     pub review_gutter: usize,
     pub explorer: Option<Explorer>,
+    pub file_clipboard: Option<crate::explorer::Clipboard>,
+    pub file_menu: Option<crate::explorer::Menu>,
+    pub file_prompt: Option<crate::explorer::Prompt>,
+    pub file_menu_area: Rect,
+    pub file_prompt_area: Rect,
+    pub file_job: Option<std::sync::mpsc::Receiver<crate::explorer::Outcome>>,
+    pub file_click: Option<(PathBuf, std::time::Instant)>,
     pub sidebar_visible: bool,
     pub sidebar_width: u16,
     pub sidebar_area: Rect,
     pub sidebar_divider_area: Rect,
     pub sidebar_dragging: bool,
+    pub bot_visible: bool,
+    pub files_toggle_area: Rect,
+    pub bot_toggle_area: Rect,
     pub launch_root: PathBuf,
     pub git_status: std::collections::BTreeMap<String, String>,
     pub ui_state: crate::storage::UiState,
@@ -614,11 +613,21 @@ impl App {
             review_buttons: vec![],
             review_gutter: 0,
             explorer: None,
-            sidebar_visible: false,
+            file_clipboard: None,
+            file_menu: None,
+            file_prompt: None,
+            file_menu_area: Rect::default(),
+            file_prompt_area: Rect::default(),
+            file_job: None,
+            file_click: None,
+            sidebar_visible: true,
             sidebar_width: 28,
             sidebar_area: Rect::default(),
             sidebar_divider_area: Rect::default(),
             sidebar_dragging: false,
+            bot_visible: true,
+            files_toggle_area: Rect::default(),
+            bot_toggle_area: Rect::default(),
             launch_root: workspace.clone(),
             git_status: std::collections::BTreeMap::new(),
             ui_state: crate::storage::UiState::default(),
@@ -677,6 +686,13 @@ impl App {
         if let Some(w) = warning.or(binding_warning) {
             app.notify(Level::Warning, w);
         }
+        match Explorer::load_sidebar(app.launch_root.clone()) {
+            Ok(explorer) => app.explorer = Some(explorer),
+            Err(error) => app.notify(
+                Level::Warning,
+                format!("Cannot open file sidebar: {error:#}"),
+            ),
+        }
         Ok(app)
     }
 
@@ -689,6 +705,12 @@ impl App {
                 }
                 if let Some(width) = state.sidebar_width {
                     self.sidebar_width = width.clamp(18, 60);
+                }
+                if let Some(visible) = state.bot_visible {
+                    self.bot_visible = visible;
+                    if !visible && self.focus == Focus::Chat {
+                        self.focus = Focus::Editor;
+                    }
                 }
                 if let Some(model) = state.last_model.as_ref()
                     && self.config.validate_model_ref(model).is_ok()
@@ -706,7 +728,12 @@ impl App {
                 }
                 self.config.agent_modes.extend(state.agent_modes.clone());
                 self.ui_state = state;
-                if self.sidebar_visible && self.explorer.is_none() {
+                if self.sidebar_visible
+                    && self
+                        .explorer
+                        .as_ref()
+                        .is_none_or(|e| e.path != self.launch_root)
+                {
                     match Explorer::load_sidebar(self.launch_root.clone()) {
                         Ok(explorer) => self.explorer = Some(explorer),
                         Err(error) => self.notify(
@@ -727,6 +754,7 @@ impl App {
         self.ui_state.schema_version = 1;
         self.ui_state.sidebar_visible = Some(self.sidebar_visible);
         self.ui_state.sidebar_width = Some(self.sidebar_width);
+        self.ui_state.bot_visible = Some(self.bot_visible);
         self.ui_state.last_agent = self.agents.get(self.agent).map(|agent| agent.name.clone());
         self.ui_state.last_model = Some(self.config.model.clone());
         self.ui_state.agent_modes = self.config.agent_modes.clone();
@@ -738,6 +766,44 @@ impl App {
                 format!("Could not save UI state: {error:#}"),
             );
         }
+    }
+
+    pub(crate) fn toggle_files(&mut self) {
+        self.sidebar_visible = !self.sidebar_visible;
+        if self.sidebar_visible {
+            if self
+                .explorer
+                .as_ref()
+                .is_none_or(|e| e.path != self.launch_root)
+            {
+                if let Err(error) = self.show_explorer(self.launch_root.clone()) {
+                    self.notify(Level::Error, format!("Cannot open file tree: {error:#}"));
+                }
+                self.refresh_git_status();
+            } else {
+                self.focus = Focus::Files;
+            }
+        } else if self.focus == Focus::Files {
+            self.focus = Focus::Editor;
+        }
+        self.sidebar_dragging = false;
+        self.save_ui_state();
+    }
+
+    pub(crate) fn set_bot_visible(&mut self, visible: bool) {
+        self.bot_visible = visible;
+        if visible {
+            self.focus = Focus::Chat;
+        } else if self.focus == Focus::Chat {
+            self.focus = Focus::Editor;
+        }
+        self.chat_drag = None;
+        self.chat_view_rows.clear();
+        self.composer_view_rows.clear();
+        self.chat_area = Rect::default();
+        self.chat_history_area = Rect::default();
+        self.composer_area = Rect::default();
+        self.save_ui_state();
     }
 
     pub fn notify(&mut self, level: Level, text: impl Into<String>) {
@@ -813,6 +879,10 @@ impl App {
     }
 
     fn key_inner(&mut self, key: KeyEvent) {
+        if self.file_job.is_some() {
+            self.notify(Level::Warning, "File operation in progress; please wait");
+            return;
+        }
         // Escape is the universal, highest-priority interrupt while an agent is active.
         if key.code == KeyCode::Esc && self.busy() {
             self.cancel_live();
@@ -848,6 +918,14 @@ impl App {
         }
         if self.pending.is_some() {
             self.confirm_key(key);
+            return;
+        }
+        if self.file_prompt.is_some() {
+            self.file_prompt_key(key);
+            return;
+        }
+        if self.file_menu.is_some() {
+            self.file_menu_key(key);
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -887,22 +965,18 @@ impl App {
             self.add_tab();
             return;
         }
+        if key.modifiers == KeyModifiers::CONTROL && matches!(key.code, KeyCode::Char('w' | 'W')) {
+            self.request_close_tab(self.active_tab);
+            return;
+        }
         if ctrl && key.code == KeyCode::Char('\\') {
-            self.sidebar_visible = !self.sidebar_visible;
-            if self.sidebar_visible {
-                if self.explorer.is_none() {
-                    let path = self.launch_root.clone();
-                    if let Err(error) = self.show_explorer(path) {
-                        self.notify(Level::Error, format!("Cannot open file tree: {error:#}"));
-                    }
-                    self.refresh_git_status();
-                } else {
-                    self.focus = Focus::Files;
-                }
-            } else if matches!(self.focus, Focus::Files) {
-                self.focus = Focus::Editor;
-            }
-            self.save_ui_state();
+            self.toggle_files();
+            return;
+        }
+        if key.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('b' | 'B'))
+        {
+            self.set_bot_visible(!self.bot_visible);
             return;
         }
         if ctrl
@@ -961,9 +1035,12 @@ impl App {
                 self.complete();
             } else {
                 self.focus = match self.focus {
-                    Focus::Editor => Focus::Chat,
+                    Focus::Editor if self.bot_visible => Focus::Chat,
+                    Focus::Editor if self.sidebar_visible => Focus::Files,
+                    Focus::Editor => Focus::Editor,
                     Focus::Chat => Focus::Editor,
-                    Focus::Files => Focus::Chat,
+                    Focus::Files if self.bot_visible => Focus::Chat,
+                    Focus::Files => Focus::Editor,
                 };
             }
             return;
@@ -973,6 +1050,9 @@ impl App {
                 self.notify(Level::Error, format!("Could not remember mode: {error:#}"));
             }
             return;
+        }
+        if self.focus == Focus::Chat && !self.bot_visible {
+            self.focus = Focus::Editor;
         }
         match self.focus {
             Focus::Editor => self.editor_key(key),
@@ -1426,6 +1506,16 @@ impl App {
     }
 
     fn paste_inner(&mut self, text: &str) {
+        if self.file_job.is_some() {
+            return;
+        }
+        if self.file_prompt.is_some() {
+            self.file_prompt_insert(text);
+            return;
+        }
+        if self.file_menu.is_some() {
+            return;
+        }
         if self.pending.is_none()
             && self.save_prompt.is_none()
             && let Some(prompt) = self.live.question.as_mut()
@@ -1453,7 +1543,7 @@ impl App {
             self.discard_proposal_for_manual_edit();
             self.document.insert(text);
             self.follow_editor = true;
-        } else if self.focus == Focus::Chat {
+        } else if self.focus == Focus::Chat && self.bot_visible {
             self.compose_insert(text);
         }
     }
@@ -1503,6 +1593,7 @@ impl App {
             self.message("you", input.clone());
             if self.config.model != "mock" {
                 if let Err(e) = self.start_live(&input, false) {
+                    self.live.outcome = crate::live::BotOutcome::Error;
                     self.notify(Level::Error, format!("{e:#}"));
                     return;
                 }
@@ -1513,6 +1604,7 @@ impl App {
                     .map(|a| format!(" Attached {} ({} bytes).", a.label, a.text.len()))
                     .unwrap_or_default();
                 self.message("mock", format!("{} is selected.{context} Mock mode is selected. /models <provider::model> enables live AI. /demo previews an uppercase edit; /rewrite <text> previews a replacement.", self.agents[self.agent].name));
+                self.live.outcome = crate::live::BotOutcome::MockDone;
             }
         }
         self.prompt_history.push(input);
@@ -1525,6 +1617,9 @@ impl App {
     }
 
     pub fn command(&mut self, input: &str) -> Result<()> {
+        if self.file_job.is_some() {
+            bail!("Wait for the file operation to finish");
+        }
         self.sync_review();
         let result = self.command_inner(input);
         self.sync_review();
@@ -1535,6 +1630,12 @@ impl App {
         let args = shlex::split(input).context("Unclosed quote in command")?;
         let arg = args.get(1).map(String::as_str);
         match args.first().map(String::as_str).unwrap_or("") {
+            "/bot" => match arg {
+                None | Some("toggle") => self.set_bot_visible(!self.bot_visible),
+                Some("show") => self.set_bot_visible(true),
+                Some("hide") => self.set_bot_visible(false),
+                _ => bail!("Usage: /bot [show|hide|toggle]"),
+            },
             "/quit" | "/exit" => self.request(Pending::Quit),
             "/save" => {
                 let path = arg.map(|p| self.resolve(p));
@@ -1638,6 +1739,9 @@ impl App {
             }
             "/files" => {
                 if arg == Some("refresh") {
+                    if let Some(tree) = &mut self.explorer {
+                        tree.refresh()?;
+                    }
                     self.refresh_git_status();
                     self.notify(Level::Success, "File tree and Git status refreshed");
                 } else {
@@ -1804,8 +1908,11 @@ impl App {
             "/keys" => {
                 let mut text = format!(
                     "Profile: {}\n\n## Global and tab bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| next_pane | Tab | Switch between editor and chat. |
+| close current tab | Ctrl+W | Close the active tab with confirmation for dirty or pending work. |
+| toggle bot sidebar | Ctrl+Shift+B / `/bot` | Show/focus or hide the bot pane without cancelling its work. |
+| sidebar buttons | Bottom-left Files / bottom-right Bot | Click to hide or show a pane; collapsed Bot shows live activity and final status. |
 | toggle file sidebar | Ctrl+\\ | Show or hide the launch-directory file tree. |
-| show file sidebar | Ctrl+Shift+E | Show and focus the launch-directory file tree. |\n| sidebar parent folder | Left / Backspace | Return to the parent folder within the launch directory. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
+| show file sidebar | Ctrl+Shift+E | Show and focus the launch-directory file tree. |\n| sidebar collapse / parent | Left / Backspace | Collapse a folder or select its parent within the launch-rooted tree. |\n| previous/next agent mode | Shift+Tab | Cycle agent/mode pairs. |\n| next agent mode | Ctrl+G | Cycle modes for the current agent. |\n| save | Ctrl+S | Save the active document. |\n| quit | Ctrl+Q | Exit safely. |\n| next tab | Ctrl+Tab / Ctrl+PageDown | Select the next tab. |\n| previous tab | Ctrl+Shift+Tab / Ctrl+PageUp | Select the previous tab. |\n| previous active tab | Alt+0 | Return to the previously active tab. |\n| select tab 1–8 | Alt+1–Alt+8 | Select a numbered tab. |\n| select last tab | Alt+9 | Select the last tab. |\n| new tab | Ctrl+T | Create a new unnamed tab. |\n| close tab | × / `/tab close [number]` | Close a tab with confirmation when needed. |\n\n## Chat bindings\n| Action | Keybinding | Description |\n|---|---|---|\n| submit | Enter | Submit the composer. |\n| newline | Ctrl+J / Shift+Enter | Insert a newline in the composer. |\n| line start/end | Ctrl+A / Ctrl+E | Move to logical line boundaries. |\n| delete to end | Ctrl+K | Delete from cursor to line end. |\n| complete command | Tab | Complete a slash command without submitting. |\n| select prompt | Shift+Arrows / mouse drag | Extend or create prompt text selection. |\n| select all | Ctrl+Shift+A | Select all prompt text or clicked message text. |\n\n## Resolved editor profile: {}\n| Action | Keybinding | Description |\n",
                     self.config.keybindings,
                     self.config.keybindings
                 );
@@ -1824,6 +1931,10 @@ impl App {
                 text.push_str("\n## Available YAML actions\n| Action | Description |\n|---|---|\n");
                 for (action, description) in Bindings::available_actions() {
                     text.push_str(&format!("| `{action}` | {description} |\n"));
+                }
+                text.push_str("\n## File sidebar bindings (both profiles; sidebar focus only)\n| Action | Keybinding | Description |\n|---|---|---|\n");
+                for (action, key, description) in crate::explorer::KEYS {
+                    text.push_str(&format!("| {action} | {key} | {description} |\n"));
                 }
                 self.message("keys", text);
             }
@@ -3245,62 +3356,21 @@ impl App {
         if !path.starts_with(&self.launch_root) {
             bail!("Path is outside the launch-root sidebar");
         }
-        self.explorer = Some(Explorer::load_sidebar(path)?);
+        if self
+            .explorer
+            .as_ref()
+            .is_none_or(|e| e.path != self.launch_root)
+        {
+            self.explorer = Some(Explorer::load_sidebar(self.launch_root.clone())?);
+        }
+        if path != self.launch_root {
+            self.explorer.as_mut().unwrap().reveal(&path)?;
+        }
         self.sidebar_visible = true;
         self.focus = Focus::Files;
         Ok(())
     }
-    fn explorer_key(&mut self, key: KeyEvent) {
-        let Some(e) = self.explorer.as_mut() else {
-            return;
-        };
-        match key.code {
-            KeyCode::Esc => self.focus = Focus::Editor,
-            KeyCode::Up => e.selected = e.selected.saturating_sub(1),
-            KeyCode::Home => e.selected = 0,
-            KeyCode::End => e.selected = e.entries.len().saturating_sub(1),
-            KeyCode::Down => e.selected = (e.selected + 1).min(e.entries.len().saturating_sub(1)),
-            KeyCode::PageUp => e.selected = e.selected.saturating_sub(10),
-            KeyCode::PageDown => {
-                e.selected = (e.selected + 10).min(e.entries.len().saturating_sub(1));
-            }
-            KeyCode::Enter => self.explorer_enter(),
-            KeyCode::Left | KeyCode::Backspace => {
-                let child = e.path.clone();
-                if child != self.launch_root
-                    && let Some(parent) = child.parent().map(Path::to_path_buf)
-                    && parent.starts_with(&self.launch_root)
-                {
-                    match Explorer::load_sidebar(parent) {
-                        Ok(mut explorer) => {
-                            if let Some(index) = explorer
-                                .entries
-                                .iter()
-                                .position(|entry| entry.path == child)
-                            {
-                                explorer.selected = index;
-                            }
-                            self.explorer = Some(explorer);
-                        }
-                        Err(error) => self.notify(
-                            Level::Error,
-                            format!("Cannot open parent folder: {error:#}"),
-                        ),
-                    }
-                }
-            }
-            KeyCode::Right
-                if e.entries
-                    .get(e.selected)
-                    .is_some_and(|entry| entry.directory) =>
-            {
-                let path = e.entries[e.selected].path.clone();
-                e.expanded.insert(path);
-            }
-            _ => {}
-        }
-    }
-    fn explorer_enter(&mut self) {
+    pub(crate) fn explorer_enter(&mut self) {
         let Some(entry) = self
             .explorer
             .as_ref()
@@ -3311,7 +3381,7 @@ impl App {
         let path = entry.path.clone();
         let directory = entry.directory;
         if directory {
-            if let Err(e) = self.show_explorer(path) {
+            if let Err(e) = self.explorer.as_mut().unwrap().toggle() {
                 self.notify(Level::Error, format!("{e:#}"));
             }
         } else {
@@ -3370,6 +3440,9 @@ impl App {
     }
 
     fn mouse_inner(&mut self, event: MouseEvent) {
+        if self.file_job.is_some() {
+            return;
+        }
         if self.live.question.is_some() && self.pending.is_none() && self.save_prompt.is_none() {
             self.question_mouse(event);
             return;
@@ -3413,6 +3486,14 @@ impl App {
             }
             return;
         }
+        if self.file_prompt.is_some() {
+            self.file_prompt_mouse(event);
+            return;
+        }
+        if self.file_menu.is_some() {
+            self.file_menu_mouse(event);
+            return;
+        }
         if self.focus == Focus::Chat
             && !self.completions().is_empty()
             && let Some(choice) = self.popup_mouse_choice(event)
@@ -3423,6 +3504,16 @@ impl App {
         }
         let x = event.column;
         let y = event.row;
+        if event.kind == MouseEventKind::Down(MouseButton::Left) {
+            if self.files_toggle_area.contains((x, y).into()) {
+                self.toggle_files();
+                return;
+            }
+            if self.bot_toggle_area.contains((x, y).into()) {
+                self.set_bot_visible(!self.bot_visible);
+                return;
+            }
+        }
         if matches!(event.kind, MouseEventKind::Down(MouseButton::Left))
             && self.tab_area.contains((x, y).into())
         {
@@ -3537,34 +3628,8 @@ impl App {
             }
             return;
         }
-        if self.sidebar_visible
-            && self.sidebar_area.contains((x, y).into())
-            && matches!(
-                event.kind,
-                MouseEventKind::Down(MouseButton::Left)
-                    | MouseEventKind::ScrollUp
-                    | MouseEventKind::ScrollDown
-            )
-        {
-            self.focus = Focus::Files;
-            if let Some(e) = self.explorer.as_mut() {
-                match event.kind {
-                    MouseEventKind::Down(MouseButton::Left) => {
-                        if let Some(row) = y.checked_sub(self.sidebar_area.y + 1) {
-                            let index = e.scroll + usize::from(row);
-                            if index < e.entries.len() {
-                                e.selected = index;
-                                self.explorer_enter();
-                            }
-                        }
-                    }
-                    MouseEventKind::ScrollUp => e.selected = e.selected.saturating_sub(3),
-                    MouseEventKind::ScrollDown => {
-                        e.selected = (e.selected + 3).min(e.entries.len().saturating_sub(1))
-                    }
-                    _ => {}
-                }
-            }
+        if self.sidebar_visible && self.sidebar_area.contains((x, y).into()) {
+            self.explorer_mouse(event);
             return;
         }
         if self.editor_area.contains((x, y).into()) {
@@ -3837,52 +3902,6 @@ fn line_offsets(text: &str) -> Vec<usize> {
     offsets
 }
 
-impl Explorer {
-    fn load_sidebar(path: PathBuf) -> Result<Self> {
-        let mut explorer = Self::load(path)?;
-        explorer.entries.retain(|entry| entry.name != "..");
-        explorer.depth.truncate(explorer.entries.len());
-        Ok(explorer)
-    }
-
-    pub fn load(path: PathBuf) -> Result<Self> {
-        let path = path.canonicalize()?;
-        let mut entries = vec![];
-        for entry in fs::read_dir(&path)? {
-            let entry = entry?;
-            entries.push(Entry {
-                directory: entry.path().is_dir(),
-                name: entry.file_name().to_string_lossy().into(),
-                path: entry.path(),
-            });
-        }
-        entries.sort_by(|a, b| {
-            b.directory
-                .cmp(&a.directory)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        if let Some(parent) = path.parent() {
-            entries.insert(
-                0,
-                Entry {
-                    path: parent.into(),
-                    name: "..".into(),
-                    directory: true,
-                },
-            );
-        }
-        let entry_count = entries.len();
-        Ok(Self {
-            path,
-            entries,
-            selected: 0,
-            scroll: 0,
-            depth: vec![0; entry_count],
-            expanded: std::collections::BTreeSet::new(),
-        })
-    }
-}
 fn app_sidebar_divider_contains(app: &App, x: u16, y: u16) -> bool {
     app.sidebar_visible && app.sidebar_divider_area.contains((x, y).into())
 }
@@ -4034,15 +4053,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sidebar_starts_hidden_at_launch_root_and_toggles() {
+    fn sidebar_starts_visible_at_launch_root_and_toggles() {
         let mut a = app();
-        assert!(!a.sidebar_visible);
+        assert!(a.sidebar_visible);
         assert_eq!(a.launch_root, a.workspace);
         a.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
-        assert!(a.sidebar_visible);
-        a.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
         assert!(!a.sidebar_visible);
-        assert_ne!(a.focus, Focus::Files);
+        a.key(KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL));
+        assert!(a.sidebar_visible);
+        assert_eq!(a.focus, Focus::Files);
     }
     #[test]
     fn opening_sidebar_files_keeps_listing_and_chat_usable() {
@@ -4073,7 +4092,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_omits_parent_entry_and_left_navigates_within_root() {
+    fn sidebar_expands_inline_and_left_collapses_within_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let child = root.join("child");
@@ -4091,7 +4110,10 @@ mod tests {
                 .all(|entry| entry.name != "..")
         );
         a.explorer_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(a.explorer.as_ref().unwrap().path, child);
+        assert_eq!(a.explorer.as_ref().unwrap().path, root);
+        assert_eq!(a.explorer.as_ref().unwrap().entries.len(), 2);
+        assert_eq!(a.explorer.as_ref().unwrap().entries[1].depth, 1);
+        assert!(a.explorer.as_ref().unwrap().expanded.contains(&child));
         assert!(
             a.explorer
                 .as_ref()
@@ -4104,6 +4126,7 @@ mod tests {
         let explorer = a.explorer.as_ref().unwrap();
         assert_eq!(explorer.path, root);
         assert_eq!(explorer.entries[explorer.selected].path, child);
+        assert_eq!(explorer.entries.len(), 1);
         a.explorer_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(a.explorer.as_ref().unwrap().path, root);
     }
@@ -4159,6 +4182,92 @@ mod tests {
         assert!(a.sidebar_visible);
         assert_eq!(a.explorer.as_ref().unwrap().path, a.launch_root);
         assert_eq!(a.focus, Focus::Chat);
+    }
+
+    #[test]
+    fn bot_toggle_preserves_drafts_and_editor_state_in_both_profiles() {
+        for profile in ["vscode", "emacs"] {
+            let mut a = app();
+            a.bindings = Bindings::load(profile).unwrap();
+            a.document.insert("keep 界");
+            a.document.anchor = Some(0);
+            a.compose_insert("draft 👩‍💻");
+            let cursor = a.composer_cursor;
+            a.chat_scroll = 2;
+            a.follow_chat = false;
+            a.key(KeyEvent::new(
+                KeyCode::Char('B'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ));
+            assert!(!a.bot_visible);
+            assert_eq!(a.focus, Focus::Editor);
+            assert_eq!(a.composer, "draft 👩‍💻");
+            assert_eq!(a.composer_cursor, cursor);
+            assert_eq!(a.document.text, "keep 界");
+            assert_eq!(a.document.anchor, Some(0));
+            a.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            assert_eq!(a.focus, Focus::Files);
+            a.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            assert_eq!(a.focus, Focus::Editor);
+            a.key(KeyEvent::new(
+                KeyCode::Char('b'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ));
+            assert!(a.bot_visible);
+            assert_eq!(a.focus, Focus::Chat);
+            assert_eq!(a.chat_scroll, 2);
+            assert!(!a.follow_chat);
+            a.focus = Focus::Files;
+            a.command("/bot hide").unwrap();
+            assert_eq!(a.focus, Focus::Files);
+            assert!(!a.bot_visible);
+            a.command("/bot").unwrap();
+            assert!(a.bot_visible);
+            assert_eq!(a.focus, Focus::Chat);
+            assert!(a.command("/bot invalid").is_err());
+            a.command("/keys").unwrap();
+            assert!(
+                a.messages
+                    .last()
+                    .unwrap()
+                    .text
+                    .contains("Ctrl+Shift+B / `/bot`")
+            );
+            a.composer = "/bo".into();
+            a.composer_cursor = 3;
+            assert!(a.completions().contains(&"/bot"));
+        }
+    }
+
+    #[test]
+    fn visibility_defaults_and_saved_choices_are_backward_compatible() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::new(temp.path().join("state")).unwrap();
+        let mut a = app();
+        assert!(a.sidebar_visible && a.bot_visible);
+        let old: crate::storage::UiState =
+            serde_json::from_str(r#"{"schema_version":1,"sidebar_visible":false}"#).unwrap();
+        store.save_ui_state(&old).unwrap();
+        a.restore_ui_state(Some(&store));
+        assert!(!a.sidebar_visible);
+        assert!(a.bot_visible);
+        assert_eq!(a.focus, Focus::Chat);
+        store
+            .save_ui_state(&crate::storage::UiState {
+                sidebar_visible: Some(true),
+                bot_visible: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        a.restore_ui_state(Some(&store));
+        assert!(a.sidebar_visible && !a.bot_visible);
+        assert_eq!(a.focus, Focus::Editor);
+        a.live.store = Some(store);
+        a.set_bot_visible(true);
+        a.toggle_files();
+        let stored = a.live.store.as_ref().unwrap().ui_state().unwrap();
+        assert_eq!(stored.bot_visible, Some(true));
+        assert_eq!(stored.sidebar_visible, Some(false));
     }
 
     #[test]
@@ -4495,7 +4604,10 @@ mod tests {
             .map(|message| message.text.as_str())
             .unwrap_or("");
         assert!(text.contains("## Global and tab bindings"));
-        assert!(text.contains("sidebar parent folder | Left / Backspace"));
+        assert!(text.contains("sidebar collapse / parent | Left / Backspace"));
+        assert!(
+            text.contains("Collapse a folder or select its parent within the launch-rooted tree.")
+        );
         assert!(text.contains("## Chat bindings"));
         assert!(text.contains("## Resolved editor profile: vscode"));
         assert!(text.contains("## Available YAML actions"));
@@ -4756,6 +4868,66 @@ mod tests {
         app.document.save(Some(&path)).unwrap();
         app.save_active_tab();
         assert!(!app.tabs[0].document.dirty());
+    }
+
+    #[test]
+    fn ctrl_w_closes_current_tab_from_each_pane_in_both_profiles() {
+        for profile in ["vscode", "emacs"] {
+            for focus in [Focus::Editor, Focus::Chat, Focus::Files] {
+                let mut a = app();
+                a.bindings = Bindings::load(profile).unwrap();
+                a.tabs.push(Tab::new(Document::default()));
+                a.activate_tab(1);
+                a.focus = focus;
+                a.clipboard = "unchanged".into();
+                a.composer = "keep prompt".into();
+                a.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+                assert_eq!(a.tabs.len(), 1);
+                assert_eq!(a.active_tab, 0);
+                assert!(a.pending.is_none());
+                assert!(!a.quit);
+                assert_eq!(a.clipboard, "unchanged");
+                assert_eq!(a.composer, "keep prompt");
+                a.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+                assert_eq!(a.tabs.len(), 1);
+                assert!(a.document.path.is_none());
+                assert!(!a.quit);
+                a.command("/keys").unwrap();
+                assert!(
+                    a.messages
+                        .last()
+                        .unwrap()
+                        .text
+                        .contains("close current tab | Ctrl+W")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ctrl_w_protects_dirty_selected_text_and_supports_cancel_then_discard() {
+        for profile in ["vscode", "emacs"] {
+            let mut a = app();
+            a.bindings = Bindings::load(profile).unwrap();
+            a.document.insert("unsaved 界");
+            a.document.anchor = Some(0);
+            a.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+            assert!(matches!(a.pending, Some(Pending::CloseTab(0))));
+            assert_eq!(a.document.text, "unsaved 界");
+            assert!(
+                a.clipboard.is_empty(),
+                "Ctrl+W must never cut selected text"
+            );
+            a.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert!(a.pending.is_none());
+            assert_eq!(a.document.text, "unsaved 界");
+            a.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+            a.confirm_choice(1);
+            assert!(a.pending.is_none());
+            assert_eq!(a.tabs.len(), 1);
+            assert!(a.document.text.is_empty());
+            assert!(!a.quit);
+        }
     }
 
     #[test]
@@ -5231,7 +5403,7 @@ mod tests {
             (
                 "emacs",
                 KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT),
-                'w',
+                'x',
                 'y',
             ),
         ] {

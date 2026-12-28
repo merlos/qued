@@ -27,6 +27,17 @@ pub struct Live {
     pub discovery: Option<Discovery>,
     /// Observed usage in this application run; /new and resume do not reset or replay it.
     pub usage: backend::RequestUsage,
+    pub outcome: BotOutcome,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BotOutcome {
+    #[default]
+    Idle,
+    Done,
+    MockDone,
+    Error,
+    Cancelled,
 }
 pub struct Discovery {
     receiver: oneshot::Receiver<DiscoveryResults>,
@@ -200,6 +211,9 @@ impl App {
     }
 
     pub fn start_live(&mut self, prompt: &str, compact: bool) -> Result<()> {
+        if self.file_job.is_some() {
+            bail!("Wait for the file operation to finish");
+        }
         if self.busy() {
             bail!("An agent is running; press Esc or use /cancel first");
         }
@@ -315,6 +329,7 @@ impl App {
             usage_pending: false,
             waiting_for_continuation: false,
         });
+        self.live.outcome = BotOutcome::Idle;
         self.notify(
             Level::Info,
             if mode == AgentMode::Agent && !compact {
@@ -439,6 +454,7 @@ impl App {
                     let Some(job) = self.live.job.take() else {
                         continue;
                     };
+                    self.live.outcome = BotOutcome::Done;
                     self.live.permission = None;
                     self.live.question = None;
                     if job.compact {
@@ -448,6 +464,7 @@ impl App {
                             .map(|m| m.text.clone())
                             .unwrap_or_default();
                         if summary.trim().is_empty() {
+                            self.live.outcome = BotOutcome::Error;
                             self.notify(
                                 Level::Error,
                                 "Compaction returned no summary; original history retained",
@@ -468,15 +485,31 @@ impl App {
                         self.live.history = history;
                         if let Some(replacement) = job.proposal {
                             match job.snapshot {
-                                Some(a) if a.revision == self.document.revision && self.document.text.get(a.range.clone()) == Some(a.text.as_str()) => {
-                                    if replacement == a.text { self.notify(Level::Info, "Agent proposal has no changes"); }
-                                    else {
-                                        if let Err(error) = self.apply_agent_edit(a.range, &replacement) {
-                                            self.notify(Level::Error, format!("Agent edit not applied or saved: {error:#}"));
+                                Some(a)
+                                    if a.revision == self.document.revision
+                                        && self.document.text.get(a.range.clone())
+                                            == Some(a.text.as_str()) =>
+                                {
+                                    if replacement == a.text {
+                                        self.notify(Level::Info, "Agent proposal has no changes");
+                                    } else {
+                                        if let Err(error) =
+                                            self.apply_agent_edit(a.range, &replacement)
+                                        {
+                                            self.live.outcome = BotOutcome::Error;
+                                            self.notify(
+                                                Level::Error,
+                                                format!(
+                                                    "Agent edit not applied or saved: {error:#}"
+                                                ),
+                                            );
                                         }
                                     }
-                                },
-                                _ => self.notify(Level::Warning, "Agent proposal is stale; document unchanged. Retry against the current document."),
+                                }
+                                _ => {
+                                    self.live.outcome = BotOutcome::Error;
+                                    self.notify(Level::Warning, "Agent proposal is stale; document unchanged. Retry against the current document.");
+                                }
                             }
                         } else {
                             self.notify(Level::Success, "Agent finished");
@@ -737,6 +770,7 @@ impl App {
 
     fn fail_live(&mut self, error: &str) {
         if let Some(mut job) = self.live.job.take() {
+            self.live.outcome = BotOutcome::Error;
             job.task.abort();
             self.finish_job_usage(&mut job);
             if let Some(message) = self.messages.get_mut(job.message) {
@@ -756,6 +790,7 @@ impl App {
 
     pub fn cancel_live(&mut self) {
         if let Some(mut job) = self.live.job.take() {
+            self.live.outcome = BotOutcome::Cancelled;
             job.task.abort();
             self.finish_job_usage(&mut job);
             if let Some(message) = self.messages.get_mut(job.message) {
@@ -947,6 +982,7 @@ impl App {
     }
     pub fn new_session(&mut self) {
         self.cancel_live();
+        self.live.outcome = BotOutcome::Idle;
         self.live.history.clear();
         self.live.permissions.clear_session();
         self.live.session_id = uuid::Uuid::new_v4().to_string();
@@ -1027,6 +1063,7 @@ impl App {
                 self.attachment = None;
                 self.live.history = record.history;
                 self.messages = record.messages;
+                self.live.outcome = BotOutcome::Idle;
                 self.rebuild_prompt_history();
                 self.config.model = record.model;
                 self.workspace = workspace;
@@ -2069,6 +2106,24 @@ mod tests {
             } else {
                 assert_eq!(spinner_cell.fg, ratatui::style::Color::Rgb(255, 0, 0));
             }
+            let expanded_color = spinner_cell.fg;
+            app.set_bot_visible(false);
+            terminal
+                .draw(|frame| crate::ui::draw(frame, &mut app))
+                .unwrap();
+            assert!(app.busy());
+            assert_eq!(app.chat_area, ratatui::layout::Rect::default());
+            let area = app.bot_toggle_area;
+            let buffer = terminal.backend().buffer();
+            let row = (area.x..area.right())
+                .map(|x| buffer[(x, area.y)].symbol())
+                .collect::<String>();
+            assert!(row.contains("Thinking"), "{row}");
+            let position = (area.x..area.right())
+                .find(|x| buffer[(*x, area.y)].symbol() == spinner.to_string())
+                .unwrap();
+            assert_eq!(buffer[(position, area.y)].fg, expanded_color);
+            app.set_bot_visible(true);
         }
         sender.try_send(Event::Text("Answer".into())).unwrap();
         app.poll_live();
@@ -2100,6 +2155,56 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(!screen.contains("Preparing edit..."));
+    }
+
+    #[test]
+    fn collapsed_bot_outcomes_track_requests_not_unrelated_notifications() {
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.set_bot_visible(false);
+        sender.try_send(Event::Done(vec![])).unwrap();
+        app.poll_live();
+        assert_eq!(app.live.outcome, BotOutcome::Done);
+        app.notify(Level::Error, "Unrelated save error");
+        assert_eq!(app.live.outcome, BotOutcome::Done);
+        app.cancel_live();
+        assert_eq!(app.live.outcome, BotOutcome::Done);
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.set_bot_visible(false);
+        sender.try_send(Event::Failed("Failure".into())).unwrap();
+        app.poll_live();
+        assert_eq!(app.live.outcome, BotOutcome::Error);
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.set_bot_visible(false);
+        app.cancel_live();
+        assert_eq!(app.live.outcome, BotOutcome::Cancelled);
+        assert!(sender.try_send(Event::Text("late".into())).is_err());
+        app.new_session();
+        assert_eq!(app.live.outcome, BotOutcome::Idle);
+        assert!(!app.bot_visible);
+    }
+
+    #[test]
+    fn collapsed_bot_still_displays_questions_without_submitting_answers() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (_runtime, mut app, mut decision) = question_app(2);
+        app.set_bot_visible(false);
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        assert!(app.live.question.is_some());
+        assert!(!app.question_buttons.is_empty());
+        assert!(app.busy());
+        assert!(matches!(
+            decision.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let area = app.bot_toggle_area;
+        let buffer = terminal.backend().buffer();
+        let row = (area.x..area.right())
+            .map(|x| buffer[(x, area.y)].symbol())
+            .collect::<String>();
+        assert!(row.contains("Waiting for answers"), "{row}");
     }
 
     #[test]
