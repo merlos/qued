@@ -201,6 +201,11 @@ repository's status. Git must be installed; outside a repository the sidebar
 displays an explanation. Nested repositories, submodule management, and
 multiple-repository selection are not implemented.
 
+Repository roots are resolved to the same canonical paths as open documents.
+On Windows, alternate separators and short-name aliases therefore do not bypass
+unsaved-buffer staging checks or prevent clean tabs from reloading after a
+branch switch.
+
 ### Review, stage, and commit
 
 - **Staged Changes** and **Changes** distinguish the index from saved working files.

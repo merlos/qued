@@ -599,7 +599,12 @@ fn text(root: &Path, args: &[&str]) -> Result<String> {
 
 pub fn snapshot(launch: &Path) -> Result<Snapshot> {
     let root_bytes = run(launch, &["rev-parse", "--show-toplevel"])?;
-    let root = path_from_bytes(root_bytes.strip_suffix(b"\n").unwrap_or(&root_bytes));
+    // Git for Windows reports long-name, forward-slash paths, while Document
+    // uses canonical paths (including verbatim prefixes and expanded 8.3 names).
+    // Use the same root identity for buffer guards, diffs and post-switch reloads.
+    let root = path_from_bytes(root_bytes.strip_suffix(b"\n").unwrap_or(&root_bytes))
+        .canonicalize()
+        .context("Cannot resolve Git repository root")?;
     let changes = parse_status(&run(
         &root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
@@ -2212,7 +2217,10 @@ mod tests {
         finish(&mut app);
         assert_eq!(app.tabs.len(), 3);
         app.activate_tab(1);
-        assert_eq!(app.git.diff.as_ref().unwrap().path, path);
+        assert_eq!(
+            app.git.diff.as_ref().unwrap().path,
+            path.canonicalize().unwrap()
+        );
         assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "saved\n");
         assert_eq!(app.git.diff.as_ref().unwrap().scroll, 1);
         app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -2437,11 +2445,24 @@ mod tests {
 
     fn app(root: &Path, file: Option<&Path>) -> App {
         let mut app = App::new(file).unwrap();
-        app.launch_root = root.to_owned();
+        app.launch_root = root.canonicalize().unwrap();
         app.git.snapshot = Some(snapshot(root).unwrap());
         app.git.tab = SidebarTab::Git;
         app.focus = Focus::Files;
         app
+    }
+
+    #[test]
+    fn repository_root_and_diff_paths_match_canonical_document_identity() {
+        let dir = repo();
+        let path = dir.path().join("note.md");
+        std::fs::write(&path, "saved\n").unwrap();
+        let document = Document::open(&path).unwrap();
+        let current = snapshot(&dir.path().join(".")).unwrap();
+        assert_eq!(current.root, dir.path().canonicalize().unwrap());
+        assert_eq!(current.root.join("note.md"), document.path.clone().unwrap());
+        let diff = load_diff(&current, Path::new("note.md"), false).unwrap();
+        assert_eq!(diff.path, document.path.unwrap());
     }
 
     fn finish(app: &mut App) {

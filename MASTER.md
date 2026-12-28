@@ -65,6 +65,11 @@ rule; closing another tab or reselecting the active tab does not acknowledge it.
 Terminal startup/edit/save/review/quit workflows and restoration are covered by
 Unix PTY smoke tests in addition to the document/application/rendering tests.
 
+Git repository roots use canonical filesystem identity, matching open documents
+across Windows separator, verbatim-prefix, and short-name aliases. Dirty staging
+guards, save/stage-all confirmation, diff tab reuse, and clean-buffer branch
+reloads retain their safety checks on Windows.
+
 GIT-003 unchanged-context syntax is implemented: each complete Before/After
 snapshot has independent, filename-detected, theme-independent syntax metadata
 computed on the Git worker, including basic Markdown source styles and labeled
