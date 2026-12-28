@@ -2038,42 +2038,270 @@ fn git_sidebar(frame: &mut Frame, app: &mut App) {
 }
 
 fn git_diff(frame: &mut Frame, app: &mut App) {
-    let Some(diff) = &app.git.diff else {
+    use crate::git_diff::View;
+    let Some(diff) = &mut app.git.diff else {
         return;
     };
     let area = app.editor_area;
+    diff.prepare(app.git.diff_view, usize::from(area.width));
     app.editor_view_rows.clear();
     app.review_view_rows.clear();
-    let lines = std::iter::once(Line::styled(
-        safe(&diff.title),
-        Style::default().fg(app.theme.accent),
-    ))
-    .chain(std::iter::once(Line::styled(
-        "Esc Close · Enter Open editable file",
-        Style::default().fg(app.theme.muted),
-    )))
-    .chain(
-        diff.text
-            .lines()
-            .skip(diff.scroll)
-            .take(usize::from(area.height.saturating_sub(2)))
-            .map(|line| {
-                Line::styled(
-                    safe(line),
-                    Style::default().fg(if line.starts_with('+') {
-                        app.theme.green
-                    } else if line.starts_with('-') {
-                        app.theme.red
-                    } else if line.starts_with("@@") {
-                        app.theme.accent
-                    } else {
-                        app.theme.fg
-                    }),
-                )
-            }),
-    )
-    .collect::<Vec<_>>();
-    frame.render_widget(Paragraph::new(lines), area);
+    if area.is_empty() {
+        return;
+    }
+    let label = format!(
+        "[▤ {} ▾]",
+        if app.git.diff_view == View::Auto {
+            format!("Auto: {}", diff.resolved.label())
+        } else if app.git.diff_view != diff.resolved {
+            format!("{} → {}", app.git.diff_view.label(), diff.resolved.label())
+        } else {
+            app.git.diff_view.label().into()
+        }
+    );
+    let button_width = (display_width(&label) as u16).min(area.width);
+    let button = Rect::new(area.right() - button_width, area.y, button_width, 1);
+    app.git.diff_view_area = button;
+    frame.render_widget(
+        Paragraph::new(safe(&diff.title)).style(Style::default().fg(app.theme.accent)),
+        Rect::new(area.x, area.y, area.width - button_width, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(label).style(
+            Style::default()
+                .fg(app.theme.accent)
+                .bg(app.theme.selection),
+        ),
+        button,
+    );
+    if area.height > 1 {
+        let newline = if diff.old.last().is_some_and(|line| !line.ends_with('\n'))
+            || diff.new.last().is_some_and(|line| !line.ends_with('\n'))
+        {
+            " · No final newline"
+        } else {
+            ""
+        };
+        let summary = if diff.summary.is_some() {
+            "Text preview unavailable · Enter Open file · Esc Close".into()
+        } else if diff.resolved == View::Raw {
+            format!(
+                "Raw patch · +{} −{}{} · v Auto · Enter Edit · Esc Close",
+                diff.added, diff.removed, newline
+            )
+        } else {
+            format!(
+                "Change {} of {} · +{} −{}{} · n/p Changes · v View · Enter Edit · Esc Close",
+                diff.current_change(),
+                diff.changes,
+                diff.added,
+                diff.removed,
+                newline
+            )
+        };
+        frame.render_widget(
+            Paragraph::new(summary).style(Style::default().fg(app.theme.muted)),
+            Rect::new(area.x, area.y + 1, area.width, 1),
+        );
+    }
+    let half = area.width.saturating_sub(1) / 2;
+    if area.height > 2 {
+        if diff.resolved == View::SideBySide {
+            frame.render_widget(
+                Paragraph::new("Before").style(Style::default().fg(app.theme.muted)),
+                Rect::new(area.x, area.y + 2, half, 1),
+            );
+            frame.render_widget(
+                Paragraph::new("After").style(Style::default().fg(app.theme.muted)),
+                Rect::new(area.x + half + 1, area.y + 2, half, 1),
+            );
+        } else {
+            frame.render_widget(
+                Paragraph::new(if diff.resolved == View::Raw {
+                    "Raw patch · v returns to Auto"
+                } else {
+                    "OLD  NEW · Full file · − Removed  + Added"
+                })
+                .style(Style::default().fg(app.theme.muted)),
+                Rect::new(area.x, area.y + 2, area.width, 1),
+            );
+        }
+    }
+    for (offset, row) in diff
+        .visual
+        .iter()
+        .skip(diff.scroll)
+        .take(usize::from(area.height.saturating_sub(3)))
+        .enumerate()
+    {
+        let y = area.y + 3 + offset as u16;
+        if let Some(raw) = &row.raw {
+            frame.render_widget(
+                Paragraph::new(safe(raw)).style(Style::default().fg(if raw.starts_with('+') {
+                    app.theme.green
+                } else if raw.starts_with('-') {
+                    app.theme.red
+                } else {
+                    app.theme.fg
+                })),
+                Rect::new(area.x, y, area.width, 1),
+            );
+            continue;
+        }
+        if diff.resolved == View::SideBySide {
+            git_diff_line(
+                frame,
+                diff,
+                row,
+                true,
+                Rect::new(area.x, y, half, 1),
+                app.theme,
+                false,
+            );
+            frame.render_widget(
+                Paragraph::new("│").style(Style::default().fg(app.theme.muted)),
+                Rect::new(area.x + half, y, 1, 1),
+            );
+            git_diff_line(
+                frame,
+                diff,
+                row,
+                false,
+                Rect::new(area.x + half + 1, y, half, 1),
+                app.theme,
+                false,
+            );
+        } else {
+            git_diff_line(
+                frame,
+                diff,
+                row,
+                row.new.is_none(),
+                Rect::new(area.x, y, area.width, 1),
+                app.theme,
+                true,
+            );
+        }
+    }
+    if diff.visual.is_empty() && area.height > 3 {
+        frame.render_widget(
+            Paragraph::new("Empty file · no textual changes")
+                .style(Style::default().fg(app.theme.muted)),
+            Rect::new(area.x, area.y + 3, area.width, 1),
+        );
+    }
+}
+
+fn git_diff_line(
+    frame: &mut Frame,
+    diff: &crate::git_diff::Diff,
+    row: &crate::git_diff::VisualRow,
+    old: bool,
+    area: Rect,
+    theme: crate::config::Theme,
+    inline: bool,
+) {
+    let cell = if old { &row.old } else { &row.new };
+    let Some(cell) = cell else {
+        return;
+    };
+    let logical = &diff.rows[row.logical];
+    let text = crate::git_diff::visible_line(if old {
+        &diff.old[cell.line]
+    } else {
+        &diff.new[cell.line]
+    });
+    let changed = logical.changed;
+    let color = if !changed {
+        theme.fg
+    } else if old {
+        theme.red
+    } else {
+        theme.green
+    };
+    let background = if changed {
+        diff_background(theme.surface, color)
+    } else {
+        theme.surface
+    };
+    let sign = if !changed {
+        " "
+    } else if old {
+        "−"
+    } else {
+        "+"
+    };
+    let number = |cell: &Option<crate::git_diff::Cell>| {
+        cell.as_ref()
+            .filter(|cell| cell.first)
+            .map_or(String::new(), |cell| (cell.line + 1).to_string())
+    };
+    let gutter = if inline {
+        format!(
+            "{:>digits$} {:>digits$} {sign}  ",
+            number(&row.old),
+            number(&row.new),
+            digits = diff.digits
+        )
+    } else {
+        format!(
+            "{:>digits$} {sign} ",
+            if cell.first {
+                (cell.line + 1).to_string()
+            } else {
+                String::new()
+            },
+            digits = diff.digits
+        )
+    };
+    let remaining = usize::from(area.width).saturating_sub(display_width(&gutter));
+    let mut spans = vec![Span::styled(
+        gutter,
+        Style::default().fg(theme.muted).bg(background),
+    )];
+    let words = if old {
+        &logical.old_words
+    } else {
+        &logical.new_words
+    };
+    let mut column = display_width(&text[..cell.range.start]);
+    let mut used = 0;
+    for (offset, grapheme) in text[cell.range.clone()].grapheme_indices(true) {
+        let width = grapheme_width(grapheme, column);
+        if used + width > remaining {
+            break;
+        }
+        let start = cell.range.start + offset;
+        let highlighted = words
+            .iter()
+            .any(|range| range.start < start + grapheme.len() && range.end > start);
+        let style = Style::default()
+            .fg(color)
+            .bg(if highlighted {
+                diff_background(background, color)
+            } else {
+                background
+            })
+            .add_modifier(if highlighted {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            });
+        spans.push(Span::styled(
+            if grapheme == "\t" {
+                " ".repeat(width)
+            } else {
+                safe(grapheme)
+            },
+            style,
+        ));
+        column += width;
+        used += width;
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(background)),
+        area,
+    );
 }
 
 fn git_popup(frame: &mut Frame, app: &mut App) {
@@ -3463,6 +3691,78 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_git_diff_modes_word_colors_and_clickable_view_menu() {
+        use crate::git_diff::{Diff, View};
+        use crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        use ratatui::{Terminal, backend::TestBackend};
+        for theme in ["mocha", "daylight"] {
+            let mut app = App::new(None).unwrap();
+            app.theme = crate::config::Theme::named(theme);
+            app.focus = Focus::Editor;
+            app.git.diff = Some(Diff::between(
+                "file · Unstaged (read-only)".into(),
+                "file".into(),
+                "first context\nold word\nmiddle\nold end\nlast context\n",
+                "first context\nnew word\nmiddle\nnew end\nlast context\n",
+            ));
+            let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let diff = app.git.diff.as_ref().unwrap();
+            assert_eq!(diff.resolved, View::Inline);
+            assert_eq!(diff.rows.len(), 5);
+            let cell = &terminal.backend().buffer()[(
+                app.editor_area.x + (diff.digits * 2 + 5) as u16,
+                app.editor_area.y + 3,
+            )];
+            assert_eq!(cell.fg, app.theme.red);
+            assert!(cell.modifier.contains(Modifier::BOLD));
+            app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+            assert_eq!(app.git.diff.as_ref().unwrap().current_change(), 2);
+            app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+            assert_eq!(app.git.diff_view, View::Inline);
+            app.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert_eq!(app.git.diff.as_ref().unwrap().resolved, View::SideBySide);
+            assert_eq!(app.git.diff.as_ref().unwrap().current_change(), 2);
+            let button = app.git.diff_view_area;
+            app.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: button.x,
+                row: button.y,
+                modifiers: KeyModifiers::NONE,
+            });
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let menu = app.git.menu.as_ref().unwrap().area;
+            app.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: menu.x,
+                row: menu.y,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert_eq!(app.git.diff_view, View::Auto);
+            app.bot_visible = false;
+            let mut wide = Terminal::new(TestBackend::new(200, 40)).unwrap();
+            wide.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert_eq!(app.git.diff.as_ref().unwrap().resolved, View::SideBySide);
+            app.git.diff_view = View::SideBySide;
+            let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            narrow.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert_eq!(app.git.diff.as_ref().unwrap().resolved, View::Inline);
+            assert_eq!(app.git.diff_view, View::SideBySide);
+            wide.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert_eq!(app.git.diff.as_ref().unwrap().resolved, View::SideBySide);
+            app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+            assert_eq!(app.git.diff.as_ref().unwrap().scroll, 0);
+            assert!(app.document.text.is_empty());
+            let mut tiny = Terminal::new(TestBackend::new(20, 5)).unwrap();
+            tiny.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert!(app.git.diff_view_area.is_empty());
+        }
+    }
+
     fn git_fixture() -> App {
         use crate::git::{Change, SidebarTab, Snapshot};
         let mut app = App::new(None).unwrap();

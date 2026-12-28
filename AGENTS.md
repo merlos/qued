@@ -21,6 +21,10 @@ library. Never imply mock responses are live AI or every provider is account-tes
   Never silently save/stage, autostash, force-push, or discard buffers;
   worktree-changing commands require saved/review-free tabs and capture UUID/revision
   for clean-buffer reload with retained undo. Render Git only in `src/ui.rs`.
+- `src/git_diff.rs`: immutable complete Git versions, bounded line/word comparisons,
+  full-context alignment and cached Unicode-safe visual rows. Keep saved/index/HEAD
+  semantics explicit, preserve source-line position across view changes, and never
+  mutate documents or perform filesystem/Git I/O in diff rendering.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.

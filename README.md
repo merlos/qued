@@ -116,6 +116,9 @@ entering the UI. `qued --help` shows CLI options.
   controls provide branch switching/creation, pull, push/publish, and explicit
   fetch → fast-forward-only pull → push sync. No automatic staging, saving,
   fetching, stashing, or force push. See [Git source control](docs/user-guide.md#git-source-control).
+  Diffs show complete files with line numbers and changed-word highlights:
+  Auto chooses inline or wide Before/After panes. **`v`** or the clickable **`▤`**
+  label switches views; **`n` / `p`** jumps between changes.
 - Expand folders inline with **Right**, collapse/select parent with **Left**, and
   open files with **Enter** or double-click. Select multiple entries with
   **Shift+arrows**, **Ctrl+Space**, **Ctrl+click**, or **Shift+click**.

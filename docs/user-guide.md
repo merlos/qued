@@ -210,10 +210,28 @@ multiple-repository selection are not implemented.
   Shift+arrows/Shift+click selects a range within one section; Ctrl+Space/Ctrl+click
   toggles files.
 - Enter or an ordinary click opens a **read-only diff** in the editor area.
-  Staged diffs compare the index against HEAD; unstaged diffs compare disk against
-  the index. Untracked text is shown as additions; binary files have a summary.
-  Arrows/PageUp/PageDown or the wheel scroll. Escape closes the diff;
-  Enter opens the editable file when it still exists.
+  It shows the **complete file**, including all unchanged lines, with old/new
+  line numbers, red removals, green additions, and stronger changed-word highlights.
+  Long lines soft-wrap without changing source text. No context is collapsed.
+  Staged views compare **HEAD → index**; unstaged views compare **index → saved disk**.
+  The title makes clear which changes will be committed. Untracked/new files show
+  all additions; deleted files show all removals. Conflicts use HEAD as Before.
+  These are immutable versions: later saves do not change an already-open diff.
+- **Auto** uses inline below **120 columns in the actual diff area**, and aligned,
+  synchronously scrolling **Before | After** panes at 120 columns or more.
+  Press **`v`** to cycle Auto → Inline → Side-by-side, or click the **`▤` view label**
+  to choose a mode. **Shift+F10** also opens this menu, which includes optional Raw.
+  Explicit modes are remembered for the application run. Side-by-side temporarily
+  falls back to inline below 60 diff columns and returns when space permits.
+  Switching modes/resizing retains the current source-line location.
+- The diff opens at the first change, with change and added/removed line counts.
+  **`n` / `p`** jumps to next/previous change in full-file views. Arrows,
+  PageUp/PageDown, Home/End, or the wheel scroll through all contents.
+  Escape closes the diff; Enter opens the editable file when it still exists.
+  Document-tab navigation closes the preview. Missing final newlines are indicated.
+  Binary/non-UTF-8 files, symlinks/submodules, and files exceeding the detailed
+  preview limit (1 MiB combined text / 20,000 combined lines) show an explicit
+  fallback summary rather than a truncated file.
 - Space stages selected Changes or unstages selected Staged Changes; row
   `[+]`/`[−]` buttons do the same. On a section header, Space/Enter only toggles
   expansion. Section buttons and the context menu offer Stage All/Unstage All.

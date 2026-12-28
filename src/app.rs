@@ -3740,13 +3740,18 @@ impl App {
             return;
         }
         if self.editor_area.contains((x, y).into()) {
+            if self.git.diff.is_some()
+                && event.kind == MouseEventKind::Down(MouseButton::Left)
+                && self.git.diff_view_area.contains((x, y).into())
+            {
+                self.git_diff_view_menu();
+                return;
+            }
             if let Some(diff) = &mut self.git.diff {
+                diff.prepare(self.git.diff_view, usize::from(self.editor_area.width));
                 match event.kind {
-                    MouseEventKind::ScrollDown => {
-                        diff.scroll =
-                            (diff.scroll + 3).min(diff.text.lines().count().saturating_sub(1))
-                    }
-                    MouseEventKind::ScrollUp => diff.scroll = diff.scroll.saturating_sub(3),
+                    MouseEventKind::ScrollDown => diff.scroll_by(3),
+                    MouseEventKind::ScrollUp => diff.scroll_by(-3),
                     MouseEventKind::Down(MouseButton::Left) => self.focus = Focus::Editor,
                     _ => {}
                 }

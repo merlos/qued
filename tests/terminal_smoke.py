@@ -170,6 +170,43 @@ class KeyboardEnhancementTests(unittest.TestCase):
 
 
 class SmokeTests(unittest.TestCase):
+    def test_git_full_file_context_and_automatic_side_by_side(self):
+        with tempfile.TemporaryDirectory(prefix="qued-full-diff-") as directory:
+            root = Path(directory)
+            workspace = root / "repo"
+            workspace.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(workspace), *args], stderr=subprocess.PIPE).decode().strip()
+            git("init", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.hooksPath", str(root / "no-hooks"))
+            doc = workspace / "note.md"
+            original = "".join(f"original line {i}\n" for i in range(60))
+            doc.write_text(original)
+            git("add", ".")
+            git("commit", "-m", "base")
+            saved = original.replace("original line 20", "revised line 20").replace("original line 40", "revised line 40")
+            doc.write_text(saved)
+            app = TerminalApp(doc, root / "config", width=200, working_directory=workspace)
+            self.addCleanup(app.close)
+            app.send(b"\x1b[103;6u", b"M note.md")
+            app.send(b"\x1b[B\x1b[B\r", b"read-only")
+            app.wait_for(b"Auto: Inline")  # Actual diff pane, not terminal width.
+            app.send(b"\x1b[H", b"original line 0")
+            app.send(b"\x1b[F", b"original line 59")
+            app.send(b"\x1b[98;6u", b"Auto: Side-by-side")  # Collapse Bot, widening diff.
+            app.send(b"\x1b[H", b"original line 0")
+            app.send(b"n", b"Change 1 of 2")
+            app.send(b"n", b"Change 2 of 2")
+            app.send(b"p", b"Change 1 of 2")
+            self.assertEqual(doc.read_text(), saved)
+            self.assertTrue(git("status", "--porcelain").startswith("M") or git("status", "--porcelain").startswith(" M"))
+            app.send(b"\x1b", b"Space")
+            app.send(b"\x11")
+            app.finish()
+
     def test_git_keyboard_diff_stage_unstage_commit_and_create_branch(self):
         with tempfile.TemporaryDirectory(prefix="qued-git-") as directory:
             root = Path(directory)
@@ -191,6 +228,9 @@ class SmokeTests(unittest.TestCase):
             self.addCleanup(app.close)
             app.send(b"\x1b[103;6u", b"? note.md")  # Ctrl+Shift+G; wait for initial status
             app.send(b"\x1b[B\x1b[B\r", b"read-only")
+            app.send(b"v", b"Inline")
+            app.send(b"v", b"Side-by-side")
+            app.send(b"v", b"Auto:")
             app.send(b"X\x1b", b"Space")  # Diff typing is ignored; Escape restores Git focus.
             app.send(b" ", b"Staging complete")
             app.send(b"\x1b[A ", b"Unstaging complete")

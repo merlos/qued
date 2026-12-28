@@ -120,6 +120,14 @@ F6 navigates sidebar areas; existing pane/document/agent shortcuts are unchanged
 Next: hunk staging, stash/history/amend, explicit discard, conflict resolution,
 remote configuration, and multi/nested-repository management.
 
+`git_diff` now owns complete immutable versions, bounded line/word comparisons,
+logical change alignment and cached source-preserving visual rows. Git workers
+read HEAD/index blobs and saved files before constructing the model; rendering
+never performs Git/filesystem I/O. Inline and paired Before/After views expose all
+context, with Auto based on actual diff-pane width, explicit in-run view choices,
+change navigation and source-line-preserving resize/mode changes. Raw is optional.
+Binary, link/submodule, and oversized versions produce explicit summaries.
+
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and

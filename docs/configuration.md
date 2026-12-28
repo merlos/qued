@@ -214,6 +214,9 @@ cycles agent/mode pairs. F6 navigates within the sidebar instead.
 | Context menu | Shift+F10 / right-click | File, section, or repository actions; includes Stage All/Unstage All, Commit, Fetch, Pull, Push and Sync. |
 | Clear / leave | Escape | Close menu/diff, clear multi-selection, or return to editor; retain commit draft. |
 | Diff navigation | Up / Down / PageUp / PageDown / Home / End | Scroll the read-only diff. Enter opens the editable file; Escape returns to Git. |
+| Diff view | `v` (diff focus) | Cycle Auto → Inline → Side-by-side. Auto selects side-by-side at 120 actual diff-area columns. Explicit Side-by-side temporarily falls back to inline below 60 columns without forgetting the choice. |
+| Diff view menu | Click `▤` label / Shift+F10 (diff focus) | Choose Auto, Inline, Side-by-side, or optional Raw; preserve source-line location when changing full-file modes. |
+| Next / previous diff change | `n` / `p` (diff focus) | Jump between changes in complete-file views, with change counts and all unchanged context visible. |
 | Mouse selection | Click / Ctrl+click / Shift+click | Inspect a file, toggle selection, or select a range. Modified clicks do not open diffs. |
 | Mouse actions | Click [+]/[−], branch name, ↓, ↑, or ⟳ | Stage/unstage, open branch actions, pull, push/publish, or sync. Section [+]/[−] acts on the whole section. |
 
@@ -262,6 +265,7 @@ reject the profile. `/keys` shows resolved bindings.
 | Toggle bot pane (global) | Ctrl+Shift+B |
 | Show Files / Git (global) | Ctrl+Shift+E / Ctrl+Shift+G |
 | Sidebar focus area (sidebar only) | F6 |
+| Diff view / next / previous change (diff only) | `v` / `n` / `p` |
 | `home` | Ctrl+A |
 | `end` | Ctrl+E |
 | `bold` | Ctrl+B |
@@ -281,6 +285,7 @@ reject the profile. `/keys` shows resolved bindings.
 | Toggle bot pane (global) | Ctrl+Shift+B |
 | Show Files / Git (global) | Ctrl+Shift+E / Ctrl+Shift+G |
 | Sidebar focus area (sidebar only) | F6 |
+| Diff view / next / previous change (diff only) | `v` / `n` / `p` |
 | `bold_or_left` | Ctrl+B |
 | `right` | Ctrl+F |
 | `up` | Ctrl+P |

@@ -83,6 +83,21 @@ pub const KEYS: &[(&str, &str, &str)] = &[
         "Escape",
         "Close menu/diff, clear selection, or return to editor; retain message draft.",
     ),
+    (
+        "Diff view",
+        "v / clickable ▤ label / Shift+F10 (diff focus)",
+        "Cycle Auto, Inline and Side-by-side; the view menu also offers Raw. Auto uses side-by-side at 120 diff columns.",
+    ),
+    (
+        "Diff changes",
+        "n / p (diff focus)",
+        "Jump to next/previous change in complete-file inline/side-by-side views.",
+    ),
+    (
+        "Diff scrolling",
+        "Arrows / PageUp / PageDown / Home / End / wheel",
+        "Scroll the complete read-only versions with source-preserving wrapping.",
+    ),
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -139,13 +154,7 @@ pub enum Row {
     File(usize, bool),
 }
 
-#[derive(Debug)]
-pub struct Diff {
-    pub title: String,
-    pub path: PathBuf,
-    pub text: String,
-    pub scroll: usize,
-}
+pub use crate::git_diff::Diff;
 
 #[derive(Clone)]
 pub enum Operation {
@@ -213,6 +222,7 @@ pub enum MenuAction {
     Switch(String),
     Publish(String),
     PublishMenu,
+    DiffView(crate::git_diff::View),
 }
 
 pub struct Menu {
@@ -260,6 +270,8 @@ pub struct State {
     pub message: Document,
     pub control: usize,
     pub diff: Option<Diff>,
+    pub diff_view: crate::git_diff::View,
+    pub diff_view_area: Rect,
     pub menu: Option<Menu>,
     pub branch_prompt: Option<BranchPrompt>,
     pub tab_areas: [Rect; 2],
@@ -292,6 +304,8 @@ impl Default for State {
             message: Document::default(),
             control: 0,
             diff: None,
+            diff_view: crate::git_diff::View::Auto,
+            diff_view_area: Rect::default(),
             menu: None,
             branch_prompt: None,
             tab_areas: [Rect::default(); 2],
@@ -341,6 +355,7 @@ impl State {
         self.composer_area = Rect::default();
         self.commit_area = Rect::default();
         self.control_areas.clear();
+        self.diff_view_area = Rect::default();
         if let Some(menu) = &mut self.menu {
             menu.area = Rect::default();
         }
@@ -692,6 +707,185 @@ fn push_current(current: &Snapshot) -> Result<()> {
     Ok(())
 }
 
+enum Version {
+    Text(String),
+    Summary(String),
+}
+
+fn decode_version(bytes: Vec<u8>) -> Version {
+    match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => Version::Text(text),
+        _ => Version::Summary("Binary or non-UTF-8 file; no text preview.".into()),
+    }
+}
+
+fn blob_version(root: &Path, oid: &str) -> Result<Version> {
+    if text(root, &["cat-file", "-t", oid])? != "blob" {
+        return Ok(Version::Summary(
+            "Submodule or non-file object; inspect externally.".into(),
+        ));
+    }
+    let size: usize = text(root, &["cat-file", "-s", oid])?.parse()?;
+    if size > crate::git_diff::MAX_DETAIL_BYTES {
+        return Ok(Version::Summary(
+            "File is too large for a complete diff (1 MiB combined limit).".into(),
+        ));
+    }
+    Ok(decode_version(run(root, &["cat-file", "blob", oid])?))
+}
+
+fn head_version(root: &Path, path: &Path, absent: bool) -> Result<Version> {
+    if absent {
+        return Ok(Version::Text(String::new()));
+    }
+    let head = text(root, &["rev-parse", "--verify", "HEAD"])?;
+    let output = command(
+        root,
+        &[
+            "ls-tree".into(),
+            "-z".into(),
+            head.into(),
+            "--".into(),
+            path.as_os_str().to_owned(),
+        ],
+    )?;
+    let metadata = output
+        .split(|byte| *byte == b'\t')
+        .next()
+        .context("Missing HEAD file metadata")?;
+    let fields = std::str::from_utf8(metadata)?
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    if fields.len() != 3 {
+        bail!("HEAD file changed or is unavailable; refresh and retry");
+    }
+    if fields[0] == "120000" {
+        return Ok(Version::Summary(
+            "Symbolic link changed; inspect link metadata externally.".into(),
+        ));
+    }
+    blob_version(root, fields[2])
+}
+
+fn index_version(root: &Path, path: &Path, absent: bool) -> Result<Version> {
+    if absent {
+        return Ok(Version::Text(String::new()));
+    }
+    let output = command(
+        root,
+        &[
+            "ls-files".into(),
+            "--stage".into(),
+            "-z".into(),
+            "--".into(),
+            path.as_os_str().to_owned(),
+        ],
+    )?;
+    for record in output.split(|byte| *byte == 0).filter(|r| !r.is_empty()) {
+        let metadata = record
+            .split(|byte| *byte == b'\t')
+            .next()
+            .context("Invalid index record")?;
+        let fields = std::str::from_utf8(metadata)?
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        if fields.len() != 3 {
+            bail!("Invalid index record");
+        }
+        if fields[2] != "0" {
+            continue;
+        }
+        if fields[0] == "120000" {
+            return Ok(Version::Summary(
+                "Symbolic link changed; inspect link metadata externally.".into(),
+            ));
+        }
+        return blob_version(root, fields[1]);
+    }
+    bail!("Index changed while opening the diff; refresh and retry")
+}
+
+fn disk_version(root: &Path, path: &Path, deleted: bool) -> Result<Version> {
+    if deleted {
+        return Ok(Version::Text(String::new()));
+    }
+    let path = root.join(path);
+    let metadata = std::fs::symlink_metadata(&path)?;
+    if !metadata.is_file() {
+        return Ok(Version::Summary(
+            "Symbolic link or non-regular file; inspect externally.".into(),
+        ));
+    }
+    if metadata.len() > crate::git_diff::MAX_DETAIL_BYTES as u64 {
+        return Ok(Version::Summary(
+            "File is too large for a complete diff (1 MiB combined limit).".into(),
+        ));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut bytes = Vec::new();
+    options
+        .open(path)?
+        .take(crate::git_diff::MAX_DETAIL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > crate::git_diff::MAX_DETAIL_BYTES {
+        return Ok(Version::Summary(
+            "File grew beyond the complete diff size limit; refresh or inspect externally.".into(),
+        ));
+    }
+    Ok(decode_version(bytes))
+}
+
+fn load_diff(current: &Snapshot, path: &Path, staged: bool) -> Result<Diff> {
+    validate_path(path)?;
+    let change = current
+        .changes
+        .iter()
+        .find(|c| c.path == path && if staged { c.staged() } else { c.unstaged() })
+        .context("File status changed; refresh and retry")?;
+    let title = format!(
+        "{} · {} (read-only)",
+        path.display(),
+        if staged {
+            "Staged · will be committed"
+        } else if change.conflict {
+            "Conflicts · Before is HEAD"
+        } else {
+            "Unstaged · not yet staged"
+        }
+    );
+    let old = if staged || change.conflict {
+        head_version(
+            &current.root,
+            if staged {
+                change.original.as_deref().unwrap_or(path)
+            } else {
+                path
+            },
+            current.unborn || change.index == 'A',
+        )?
+    } else {
+        index_version(&current.root, path, change.index == '?')?
+    };
+    let new = if staged {
+        index_version(&current.root, path, change.index == 'D')?
+    } else {
+        disk_version(&current.root, path, change.worktree == 'D')?
+    };
+    let absolute = current.root.join(path);
+    Ok(match (old, new) {
+        (Version::Text(old), Version::Text(new)) => Diff::between(title, absolute, &old, &new),
+        (Version::Summary(message), _) | (_, Version::Summary(message)) => {
+            Diff::summary(title, absolute, message)
+        }
+    })
+}
+
 fn execute(launch: &Path, operation: &Operation) -> Result<Option<Diff>> {
     let current = snapshot(launch)?;
     let root = &current.root;
@@ -708,68 +902,7 @@ fn execute(launch: &Path, operation: &Operation) -> Result<Option<Diff>> {
             }
         }
         Operation::Diff(path, staged) => {
-            validate_path(path)?;
-            let change = current
-                .changes
-                .iter()
-                .find(|change| &change.path == path)
-                .context("File status changed; refresh and retry")?;
-            let mut args: Vec<OsString> = vec![
-                "diff".into(),
-                "--no-ext-diff".into(),
-                "--no-textconv".into(),
-                "--no-color".into(),
-            ];
-            if *staged {
-                args.push("--cached".into());
-            }
-            args.push("--".into());
-            args.push(path.as_os_str().to_owned());
-            if let Some(original) = &change.original {
-                args.push(original.as_os_str().to_owned());
-            }
-            let text = if change.index == '?' {
-                let metadata = std::fs::symlink_metadata(root.join(path))?;
-                if !metadata.is_file() || metadata.len() > OUTPUT_LIMIT as u64 {
-                    "Untracked non-text, symlink, or oversized file; open externally to inspect."
-                        .into()
-                } else {
-                    let mut content = Vec::new();
-                    std::fs::File::open(root.join(path))?
-                        .take(OUTPUT_LIMIT as u64 + 1)
-                        .read_to_end(&mut content)?;
-                    if content.len() > OUTPUT_LIMIT {
-                        bail!("Diff exceeds the 4 MiB limit");
-                    }
-                    match String::from_utf8(content) {
-                        Ok(content) if !content.contains('\0') => format!(
-                            "--- /dev/null\n+++ {}\n{}",
-                            path.display(),
-                            content
-                                .lines()
-                                .map(|line| format!("+{line}\n"))
-                                .collect::<String>()
-                        ),
-                        _ => "Untracked binary file.".into(),
-                    }
-                }
-            } else {
-                String::from_utf8_lossy(&command(root, &args)?).into_owned()
-            };
-            return Ok(Some(Diff {
-                title: format!(
-                    "{} · {} (read-only)",
-                    path.display(),
-                    if *staged { "Staged" } else { "Changes" }
-                ),
-                path: root.join(path),
-                text: if text.is_empty() {
-                    "No textual diff (status may have changed).".into()
-                } else {
-                    text
-                },
-                scroll: 0,
-            }));
+            return Ok(Some(load_diff(&current, path, *staged)?));
         }
         Operation::Commit(message) => {
             if message.trim().is_empty() {
@@ -1511,6 +1644,10 @@ impl App {
             Some(MenuAction::Switch(branch)) => self.start_git(Operation::Switch(branch)),
             Some(MenuAction::Publish(remote)) => self.start_git(Operation::Publish(remote)),
             Some(MenuAction::PublishMenu) => self.git_publish_menu(),
+            Some(MenuAction::DiffView(view)) => {
+                self.git.diff_view = view;
+                self.focus = Focus::Editor;
+            }
             Some(MenuAction::Open) => {
                 if let Some(Row::File(index, _)) = self.git.rows().get(self.git.selected)
                     && let Some(snapshot) = &self.git.snapshot
@@ -1762,27 +1899,59 @@ impl App {
         }
     }
 
+    pub fn git_diff_view_menu(&mut self) {
+        use crate::git_diff::View;
+        self.set_git_menu(
+            "Diff view · v cycles",
+            [View::Auto, View::Inline, View::SideBySide, View::Raw]
+                .into_iter()
+                .map(|view| {
+                    (
+                        format!(
+                            "{}{}",
+                            view.label(),
+                            if self.git.diff_view == view {
+                                " (selected)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        MenuAction::DiffView(view),
+                    )
+                })
+                .collect(),
+            false,
+        );
+    }
+
     pub fn git_diff_key(&mut self, key: KeyEvent) {
+        if key.modifiers.is_empty() && key.code == KeyCode::Char('v') {
+            self.git.diff_view = self.git.diff_view.next();
+            return;
+        }
+        if key.code == KeyCode::F(10) && key.modifiers.contains(KeyModifiers::SHIFT) {
+            self.git_diff_view_menu();
+            return;
+        }
         let Some(diff) = &mut self.git.diff else {
             return;
         };
+        diff.prepare(self.git.diff_view, usize::from(self.editor_area.width));
         match key.code {
             KeyCode::Esc => {
                 self.git.diff = None;
                 self.focus = Focus::Files;
                 self.git.area = Area::List;
             }
-            KeyCode::Up => diff.scroll = diff.scroll.saturating_sub(1),
-            KeyCode::Down => {
-                diff.scroll = (diff.scroll + 1).min(diff.text.lines().count().saturating_sub(1))
-            }
-            KeyCode::PageUp => diff.scroll = diff.scroll.saturating_sub(10),
-            KeyCode::PageDown => {
-                diff.scroll = (diff.scroll + 10).min(diff.text.lines().count().saturating_sub(1))
-            }
+            KeyCode::Up => diff.scroll_by(-1),
+            KeyCode::Down => diff.scroll_by(1),
+            KeyCode::PageUp => diff.scroll_by(-10),
+            KeyCode::PageDown => diff.scroll_by(10),
             KeyCode::Home => diff.scroll = 0,
-            KeyCode::End => diff.scroll = diff.text.lines().count().saturating_sub(1),
-            KeyCode::Enter => {
+            KeyCode::End => diff.scroll = diff.visual.len().saturating_sub(1),
+            KeyCode::Char('n') if key.modifiers.is_empty() => diff.navigate(true),
+            KeyCode::Char('p') if key.modifiers.is_empty() => diff.navigate(false),
+            KeyCode::Enter if key.modifiers.is_empty() => {
                 let path = diff.path.clone();
                 if path.is_file() {
                     self.git.diff = None;
@@ -2022,12 +2191,12 @@ mod tests {
     fn read_only_diff_blocks_typing_paste_and_review_shortcuts() {
         let dir = repo();
         let mut app = app(dir.path(), None);
-        app.git.diff = Some(Diff {
-            title: "test".into(),
-            path: dir.path().join("deleted"),
-            text: "-old\n+new".into(),
-            scroll: 0,
-        });
+        app.git.diff = Some(Diff::between(
+            "test".into(),
+            dir.path().join("deleted"),
+            "old\n",
+            "new\n",
+        ));
         app.focus = Focus::Editor;
         app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         app.paste("not editable");
@@ -2142,6 +2311,80 @@ mod tests {
             app.git.snapshot.as_ref().unwrap().changes[0].path,
             Path::new("new.md")
         );
+    }
+
+    #[test]
+    fn complete_diff_reads_head_index_and_disk_independently_and_handles_renames() {
+        let dir = repo();
+        let name = PathBuf::from("note.md");
+        let original = (0..30)
+            .map(|i| format!("unchanged {i}\n"))
+            .collect::<String>();
+        std::fs::write(dir.path().join(&name), &original).unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-m", "base"]);
+        let staged = original.replace("unchanged 15", "staged 15");
+        std::fs::write(dir.path().join(&name), &staged).unwrap();
+        git(dir.path(), &["add", "."]);
+        let saved = staged.replace("unchanged 25", "saved 25");
+        std::fs::write(dir.path().join(&name), &saved).unwrap();
+        let current = snapshot(dir.path()).unwrap();
+        let a = load_diff(&current, &name, true).unwrap();
+        assert_eq!(a.old.concat(), original);
+        assert_eq!(a.new.concat(), staged);
+        let b = load_diff(&current, &name, false).unwrap();
+        assert_eq!(b.old.concat(), staged);
+        assert_eq!(b.new.concat(), saved);
+        assert_eq!(b.rows.len(), 30);
+        std::fs::write(dir.path().join(&name), "late edit").unwrap();
+        assert_eq!(b.new.concat(), saved); // Immutable even after another save.
+        std::fs::write(dir.path().join(&name), &staged).unwrap();
+        git(dir.path(), &["mv", "--", "note.md", "-new [note].md"]);
+        let renamed = load_diff(
+            &snapshot(dir.path()).unwrap(),
+            Path::new("-new [note].md"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(renamed.old.concat(), original);
+        assert_eq!(renamed.new.concat(), staged);
+    }
+
+    #[test]
+    fn complete_diff_falls_back_for_binary_symlink_and_large_files() {
+        let dir = repo();
+        std::fs::write(dir.path().join("binary"), b"a\0b").unwrap();
+        std::fs::write(
+            dir.path().join("large"),
+            vec![b'x'; crate::git_diff::MAX_DETAIL_BYTES + 1],
+        )
+        .unwrap();
+        let current = snapshot(dir.path()).unwrap();
+        assert!(
+            load_diff(&current, Path::new("binary"), false)
+                .unwrap()
+                .summary
+                .unwrap()
+                .contains("Binary")
+        );
+        assert!(
+            load_diff(&current, Path::new("large"), false)
+                .unwrap()
+                .summary
+                .unwrap()
+                .contains("large")
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("binary", dir.path().join("link")).unwrap();
+            assert!(
+                load_diff(&snapshot(dir.path()).unwrap(), Path::new("link"), false)
+                    .unwrap()
+                    .summary
+                    .unwrap()
+                    .contains("Symbolic")
+            );
+        }
     }
 
     #[test]
