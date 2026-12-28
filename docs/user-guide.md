@@ -364,6 +364,10 @@ conflict-resolution UI remain future work.
 
 Paths containing spaces need quotes. Relative command paths use the chat workspace.
 `~/` expands to your home directory. Missing parent directories are not created.
+Commands use shell-style quoting, including on Windows: use forward slashes
+(`/open 'C:/Users/My Name/main.py'`) or single-quote backslash paths
+(`/open 'C:\Users\My Name\main.py'`) so backslashes are preserved.
+The filename popup accepts literal paths without shell quoting.
 
 Opening another file or exiting with dirty content displays a save/discard/cancel
 confirmation. For an unnamed file, choosing save opens the filename popup; saving
