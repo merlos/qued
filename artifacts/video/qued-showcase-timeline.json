@@ -1,0 +1,15 @@
+{
+  "Agent roles": 105.63402266800404,
+  "Collapsible workspace": 112.66644234900014,
+  "File explorer": 33.89749624099932,
+  "Git diff": 18.77244654900278,
+  "Git status": 13.76111873499758,
+  "Inline Agent diff": 92.62317532100133,
+  "Keep Agent edit": 100.63392959900375,
+  "Live Agent completed": 86.61190824600635,
+  "Live Agent prompt": 38.90856686000188,
+  "Live Agent response": 45.82654635699873,
+  "Markdown editing": 4.0000983479985734,
+  "duration": 124.833333,
+  "model": "AgentHub::ollama/gemma4:e4b"
+}
