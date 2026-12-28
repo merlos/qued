@@ -58,7 +58,8 @@ between architectures while caur's ARM64 support is being rolled out.
 
 ### Build from source
 
-Install a current stable Rust toolchain, then:
+Install a current stable Rust toolchain and a C/C++ build toolchain (for the
+bundled Tree-sitter grammars), then:
 
 ```sh
 cargo run -- path/to/document.md
@@ -147,6 +148,10 @@ entering the UI. `qued --help` shows CLI options.
 - Undo/redo, shared internal copy/cut/paste in editor and prompt, selectable/copyable
   agent replies, terminal bracketed paste.
 - Basic source-preserving Markdown/frontmatter colors.
+- Background Tree-sitter highlighting for 25 language modes, including Rust, Python,
+  JavaScript/TypeScript, C/C++, and Markdown fenced code. Colors track manual and
+  agent edits; `/language` provides per-tab overrides. See the
+  [full language list and limits](docs/user-guide.md#programming-language-highlighting).
 - Wide/narrow layouts, status messages, file explorer, search/replace commands.
 - Word-boundary soft wrapping in the editor, prompt, chat, and wrapping UI text;
   overlong words split safely without changing the source.
@@ -219,7 +224,8 @@ endpoints, permissions, sessions, and recovery details.
   run approximately once a second after changes; the latest uncheckpointed input
   can still be lost. Saved session history is disabled by default.
 - UTF-8 only; files over 8 MiB and files containing NUL bytes are rejected.
-- Basic highlighting is not a full Markdown parser.
+- Markdown prose colors remain basic. Programming-language highlighting is limited
+  to bundled grammars and buffers up to 1 MiB; larger/unsupported files remain editable.
 - Emacs bindings are a familiar subset, not full Emacs/chord emulation.
 - Atomic replacement does not guarantee preservation of hard links, ACLs, xattrs,
   or concurrent writes occurring after the final disk check.

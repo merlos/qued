@@ -432,6 +432,16 @@ fn editor(frame: &mut Frame, app: &mut App) {
     let source = preview
         .as_ref()
         .map_or(app.document.text.as_str(), |preview| preview.text.as_str());
+    let syntax = &mut app.tabs[app.active_tab].syntax;
+    let language = syntax.language(app.document.path.as_deref());
+    syntax.update(language, source);
+    syntax.poll();
+    let tokens = syntax.tokens();
+    // Untitled documents retain the existing Markdown-source presentation.
+    let markdown = language == Some(crate::syntax::Language::Markdown)
+        || (language.is_none()
+            && app.document.path.is_none()
+            && syntax.override_language != Some(None));
     let (row, column) = preview.as_ref().map_or_else(
         || (app.document.line_column().0, app.document.display_column()),
         |preview| line_display_position(source, preview.active_offset),
@@ -494,19 +504,22 @@ fn editor(frame: &mut Frame, app: &mut App) {
                 previous_star = false;
             }
             let mut style = Style::default().fg(app.theme.fg);
-            if heading {
+            if markdown && heading {
                 style = style.fg(app.theme.accent).add_modifier(Modifier::BOLD);
-            } else if frontmatter || text == "---" {
+            } else if markdown && (frontmatter || text == "---") {
                 style = style.fg(app.theme.yellow);
-            } else if fence || inline_code {
+            } else if markdown && (fence || inline_code) {
                 style = style.fg(app.theme.green);
             } else {
-                if bold || bold_marker {
+                if markdown && (bold || bold_marker) {
                     style = style.fg(app.theme.accent).add_modifier(Modifier::BOLD);
                 }
-                if italic {
+                if markdown && italic {
                     style = style.fg(app.theme.yellow).add_modifier(Modifier::ITALIC);
                 }
+            }
+            if let Some(syntax_style) = crate::syntax::style_at(tokens, offset + byte, app.theme) {
+                style = style.patch(syntax_style);
             }
             let pending_change = preview.as_ref().is_some_and(|preview| {
                 preview
@@ -673,6 +686,11 @@ fn review_editor(frame: &mut Frame, app: &mut App) {
         old.replace_range(hunk.range.clone(), &hunk.original);
     }
     let new = &app.document.text;
+    let syntax = &mut app.tabs[app.active_tab].syntax;
+    let language = syntax.language(app.document.path.as_deref());
+    syntax.update(language, new);
+    syntax.poll();
+    let tokens = syntax.tokens();
     let old_lines = old.split_inclusive('\n').collect::<Vec<_>>();
     let new_lines = new.split_inclusive('\n').collect::<Vec<_>>();
     let diff = TextDiff::from_lines(&old, new);
@@ -894,6 +912,15 @@ fn review_editor(frame: &mut Frame, app: &mut App) {
                         segment_width = 0;
                     }
                     let mut style = row_style;
+                    // Diff foregrounds take precedence on changed/deleted rows;
+                    // unchanged live rows keep programming-language colors.
+                    if tag == ChangeTag::Equal
+                        && let Some(index) = change.new_index()
+                        && let Some(syntax_style) =
+                            crate::syntax::style_at(tokens, new_offsets[index] + byte, app.theme)
+                    {
+                        style = style.patch(syntax_style);
+                    }
                     if highlights.iter().any(|r| r.contains(&byte)) {
                         style = style
                             .bg(diff_background(background, color))

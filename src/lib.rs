@@ -10,6 +10,7 @@ pub mod provider;
 pub mod questions;
 pub mod review;
 pub mod storage;
+pub mod syntax;
 pub mod tools;
 pub mod ui;
 pub mod web;
