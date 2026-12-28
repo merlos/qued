@@ -29,8 +29,8 @@ It does not create a GitHub Release.
 4. Create and push a matching tag, for example:
 
    ```sh
-   git tag -a v0.3.0 -m "Qued v0.3.0"
-   git push origin v0.3.0
+   git tag -a v0.5.0 -m "Qued v0.5.0"
+   git push origin v0.5.0
    ```
 
 The workflow refuses a tag that does not exactly equal `v` plus the version in
