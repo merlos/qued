@@ -71,6 +71,9 @@ they acquire real complexity; do not create empty placeholder hierarchies.
   its originating tab UUID; completion/failure/cancellation update only that tab,
   and edit application validates tab identity as well as snapshot revision/content.
   Tab indicators and collapsed Bot show per-tab status, not shared notifications.
+  Leaving a visited successful completion acknowledges its tab badge as Idle,
+  without clearing chat/review or changing the request outcome. Background Done
+  remains until that tab is visited and left; running/error/cancelled are untouched.
 - Question drafts stay local/in-memory until submission; batches require explicit summary confirmation. Confirmed answers are context, never file/network permission. Cancellation/timeout must close the questionnaire and discard unfinished drafts.
 - Confirmed question/answer summaries belong before the ongoing agent message;
   rebase its job/selection indices on insertion so spinner, subsequent comments,

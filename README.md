@@ -105,6 +105,7 @@ entering the UI. `qued --help` shows CLI options.
   history, and running response. Each tab shows its own agent-status symbol;
   collapsed Bot shows the current tab's status at the bottom of its rail, above
   the full-width document status and messages. Arrow backgrounds match their panes.
+  Leaving a tab after viewing its completed response resets its Done badge to Idle.
   Narrow terminals retain the stacked editor/Bot layout.
 - The sidebar has a mouse-resizable divider, open-file accent styling, and Git badges for added, modified, deleted, renamed, untracked, and unresolved files. Unsaved buffer state is not shown in the tree.
 - Expand folders inline with **Right**, collapse/select parent with **Left**, and

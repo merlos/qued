@@ -1949,6 +1949,17 @@ mod tests {
         assert_eq!(app.tabs[app.active_tab].bot_outcome, BotOutcome::Idle);
         app.activate_tab(0);
         assert_eq!(app.tabs[app.active_tab].bot_outcome, BotOutcome::Done);
+        app.activate_tab(1);
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Idle);
+        app.activate_tab(0);
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Idle);
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        assert_eq!(
+            terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
+            "○"
+        );
     }
 
     #[test]

@@ -121,6 +121,10 @@ choices. The launch-directory tree and chat draft/history remain intact when hid
   The rail ends above document status and messages, which continue across the
   full width below Bot whether it is expanded or collapsed.
   Switching tabs never transfers another tab's activity or completion status.
+  A Done badge (including mock completion) resets to Idle when you leave that tab
+  after visiting it. A response completed on an inactive tab keeps its Done badge
+  until you visit and leave it; running, error, and cancelled states are unchanged.
+  This acknowledges the indicator only—it does not clear chat or pending edits.
   Status remains in memory for this run; new/resumed conversations reset the
   current tab to Idle. Unrelated file errors do not change agent outcomes.
 - Collapsed rails are three columns wide: one symbol column with a blank column

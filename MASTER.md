@@ -52,6 +52,12 @@ the stated subset exists, and **Planned** means not yet delivered.
 | UI-005 | Question continuation order | Implemented: confirmed question/answer summaries precede the ongoing agent response, including its pre-question comments; thinking resumes below summaries and subsequent streamed comments append there. Repeated question rounds preserve summary order; selection/hitbox indices, requester/model attribution, usage, cancellation markers, and opt-in session transcript ordering are preserved. |
 | UI-006 | Collapsible sidebars | Implemented: Files spans the full terminal height with a simple Files header; Files top-right « and Bot top-left » collapse panes into clickable three-column rails, with one blank column on each side and reverse arrows at the top. Arrows match the original pane background. The collapsed Bot rail ends above full-width document status and messages. Visibility/Files width are remembered; Ctrl+\\ and Ctrl+Shift+B or `/bot [show|hide|toggle]` remain available in both profiles. Hidden content preserves tree/chat state, clears stale mouse targets and never receives focus; Tab skips hidden Bot. Each tab has its own in-run typed agent outcome and stable request ownership; collapsed Bot shows the current tab's symbol at the bottom. Working uses the shared 100ms rainbow spinner, permission/question waits are yellow, and Idle/Done (including mock)/Error/Cancelled are distinct from dirty markers and local notifications. Closing/reindexing tabs cannot transfer status or allow edits into another tab. Narrow terminals retain stacking; very short layouts clip statistics to preserve editor/prompt space. Hiding never cancels work or bypasses question/permission popups. |
 
+UI-006 completion acknowledgement: leaving a visited tab resets its successful
+Done/Done (mock) outcome to Idle, without clearing chat or review. Background
+completions on unvisited tabs retain Done until visited and left; running, Error,
+and Cancelled states are unchanged. Opening/creating another tab follows the same
+rule; closing another tab or reselecting the active tab does not acknowledge it.
+
 Terminal startup/edit/save/review/quit workflows and restoration are covered by
 Unix PTY smoke tests in addition to the document/application/rendering tests.
 

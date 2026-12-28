@@ -410,6 +410,16 @@ pub struct RecoveryPicker {
 }
 
 impl App {
+    /// Leaving a completed tab acknowledges its response. Unvisited/background
+    /// completions remain visible; running/error/cancelled states are untouched.
+    fn acknowledge_active_bot_completion(&mut self) {
+        use crate::live::BotOutcome;
+        let outcome = &mut self.tabs[self.active_tab].bot_outcome;
+        if matches!(outcome, BotOutcome::Done | BotOutcome::MockDone) {
+            *outcome = BotOutcome::Idle;
+        }
+    }
+
     pub(crate) fn save_active_tab(&mut self) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             tab.document = self.document.clone();
@@ -423,10 +433,11 @@ impl App {
     }
 
     fn restore_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() {
+        if index >= self.tabs.len() || index == self.active_tab {
             return;
         }
         self.save_active_tab();
+        self.acknowledge_active_bot_completion();
         self.previous_tab = Some(self.active_tab);
         self.active_tab = index;
         if let Some(tab) = self.tabs.get(index) {
@@ -538,6 +549,7 @@ impl App {
 
     pub fn add_tab(&mut self) {
         self.save_active_tab();
+        self.acknowledge_active_bot_completion();
         self.previous_tab = Some(self.active_tab);
         self.tabs.push(Tab::new(Document::default()));
         self.active_tab = self.tabs.len() - 1;
@@ -3303,6 +3315,7 @@ impl App {
                         self.notify(Level::Success, "Existing document tab activated");
                         return;
                     }
+                    self.acknowledge_active_bot_completion();
                     self.previous_tab = Some(self.active_tab);
                     self.tabs.push(Tab::new(d.clone()));
                     self.active_tab = self.tabs.len() - 1;
@@ -3331,6 +3344,7 @@ impl App {
                 match result {
                     Ok(d) => {
                         self.save_active_tab();
+                        self.acknowledge_active_bot_completion();
                         self.previous_tab = Some(self.active_tab);
                         self.tabs.push(Tab::new(d.clone()));
                         self.active_tab = self.tabs.len() - 1;
@@ -4780,6 +4794,64 @@ mod tests {
         assert_eq!(a.status, "Usage: /cd <path>");
         assert_eq!(a.composer.trim(), "/cd");
         assert!(!a.messages.iter().any(|message| message.role == "you"));
+    }
+
+    #[test]
+    fn leaving_a_visited_completed_tab_acknowledges_only_success() {
+        use crate::live::BotOutcome;
+        for outcome in [
+            BotOutcome::Idle,
+            BotOutcome::Done,
+            BotOutcome::MockDone,
+            BotOutcome::Error,
+            BotOutcome::Cancelled,
+        ] {
+            for bot_visible in [true, false] {
+                let mut a = app();
+                a.add_tab();
+                a.activate_tab(0);
+                a.set_bot_visible(bot_visible);
+                a.set_active_bot_outcome(outcome);
+                a.activate_tab(0);
+                a.activate_tab(99);
+                assert_eq!(a.tabs[0].bot_outcome, outcome);
+                a.activate_next_tab();
+                let expected = if matches!(outcome, BotOutcome::Done | BotOutcome::MockDone) {
+                    BotOutcome::Idle
+                } else {
+                    outcome
+                };
+                assert_eq!(a.tabs[0].bot_outcome, expected);
+                assert_eq!(
+                    a.live.outcome, outcome,
+                    "acknowledging a badge does not change request history"
+                );
+                a.activate_previous_tab();
+                assert_eq!(a.tabs[0].bot_outcome, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn new_and_opened_tabs_acknowledge_completion_only_when_leaving() {
+        use crate::live::BotOutcome;
+        let mut a = app();
+        a.set_active_bot_outcome(BotOutcome::MockDone);
+        a.add_tab();
+        assert_eq!(a.tabs[0].bot_outcome, BotOutcome::Idle);
+        a.set_active_bot_outcome(BotOutcome::Done);
+        a.close_tab_now(0);
+        assert_eq!(
+            a.tabs[0].bot_outcome,
+            BotOutcome::Done,
+            "closing another tab is not leaving"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("other.md");
+        std::fs::write(&path, "").unwrap();
+        a.perform(Pending::Open(path));
+        assert_eq!(a.tabs[0].bot_outcome, BotOutcome::Idle);
+        assert_eq!(a.tabs.len(), 2);
     }
 
     #[test]

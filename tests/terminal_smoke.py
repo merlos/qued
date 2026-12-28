@@ -569,6 +569,12 @@ class LiveSmokeTests(unittest.TestCase):
             app.wait_for_cell(138, 37, "✓")
             self.assertEqual(app.screen[37][-2], "✓")
             app.send(b"\x1b[98;6u", b"Completed response")
+            # Leaving the visited completed tab acknowledges its badge.
+            app.send(b"\x14", b"Untitled")  # Ctrl+T
+            app.wait_for_cell(39, 0, "○")
+            app.send(b"\x1b[9;6u")  # Ctrl+Shift+Tab back to the original document
+            app.send(b"\x1b[98;6u", "«".encode())
+            app.wait_for_cell(138, 37, "○")
             self.assertEqual(len(provider.requests), 1)
             self.assertEqual(doc.read_text(), "one\nmiddle\ntwo\n")
             app.send(b"\x11")

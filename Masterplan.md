@@ -113,6 +113,9 @@ live request captures its originating tab UUID. Tab indicators and collapsed Bot
 bottom indicator share rendering, with Bot showing only the current tab's status.
 Working uses the existing spinner/hue cycle; permission/question waits are yellow.
 Completion/failure/cancellation update the originating tab even after reindexing,
+and leaving a visited successfully completed tab acknowledges its badge by resetting
+it to Idle. Background completions keep Done until that tab is visited and left;
+running/error/cancelled states and the underlying response/review remain unchanged,
 and snapshot application also checks tab identity to reject cross-tab edits.
 Conversation/prompt and the one-request limit remain shared; per-tab conversations
 and concurrent agents are not part of this change. Hidden content releases editor
