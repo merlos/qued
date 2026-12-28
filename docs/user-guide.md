@@ -104,9 +104,10 @@ Files and Bot are visible by default. Later launches restore your saved hide/sho
 choices. The launch-directory tree and chat draft/history remain intact when hidden.
 
 - Files spans the full terminal height, beside tabs, editor, status, and messages.
-  Click **`«`** at its top-right to collapse it, or **`»`** atop its one-column rail to expand it.
+  Its header simply says **Files**. Click **`«`** at its top-right to collapse it,
+  or **`»`** atop its padded rail to expand it.
   **Ctrl+\\** toggles it; **Ctrl+Shift+E** shows and focuses it.
-- Click **`»`** at Bot's top-left to collapse it, or **`«`** atop its one-column right rail to expand it.
+- Click **`»`** at Bot's top-left to collapse it, or **`«`** atop its padded right rail to expand it.
   **Ctrl+Shift+B** toggles it in both profiles without conflicting with Ctrl+B
   formatting. `/bot` is the portable fallback; `/bot show` and `/bot hide` are explicit.
 - Opening Bot focuses its preserved prompt. Hiding Bot moves focus to the editor
@@ -117,10 +118,14 @@ choices. The launch-directory tree and chat draft/history remain intact when hid
   mock replies), **!** error, or **–** cancelled. Permission/question waits use
   a yellow spinner. Mock responses remain explicitly labeled offline in chat.
 - Collapsed Bot shows the **current tab's** status at the bottom of its rail.
+  The rail ends above document status and messages, which continue across the
+  full width below Bot whether it is expanded or collapsed.
   Switching tabs never transfers another tab's activity or completion status.
   Status remains in memory for this run; new/resumed conversations reset the
   current tab to Idle. Unrelated file errors do not change agent outcomes.
-- Collapsed rails remain clickable along their height; the rest of their pane's
+- Collapsed rails are three columns wide: one symbol column with a blank column
+  on each side. Their arrows use the same background as the original pane.
+  Rails remain clickable along their height; the rest of their pane's
   space returns to the editor. The bottom rows contain document status and messages,
   not toggle buttons. At very small terminal heights, statistics may be clipped
   to preserve a usable editor and prompt. Narrow terminals keep Bot stacked below

@@ -1928,7 +1928,7 @@ mod tests {
             .unwrap();
         let rail = app.bot_toggle_area;
         assert_eq!(
-            terminal.backend().buffer()[(rail.x, rail.bottom() - 1)].symbol(),
+            terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
             "✓"
         );
         app.activate_tab(0);
@@ -1936,7 +1936,7 @@ mod tests {
             .draw(|frame| crate::ui::draw(frame, &mut app))
             .unwrap();
         assert_eq!(
-            terminal.backend().buffer()[(rail.x, rail.bottom() - 1)].symbol(),
+            terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
             "⠋"
         );
         // Removing another tab changes indices, not ownership.
@@ -2245,8 +2245,8 @@ mod tests {
             assert_eq!(app.chat_area, ratatui::layout::Rect::default());
             let area = app.bot_toggle_area;
             let buffer = terminal.backend().buffer();
-            assert_eq!(buffer[(area.x, area.y)].symbol(), "«");
-            let cell = &buffer[(area.x, area.bottom() - 1)];
+            assert_eq!(buffer[(area.x + 1, area.y)].symbol(), "«");
+            let cell = &buffer[(area.x + 1, area.bottom() - 1)];
             assert_eq!(cell.symbol(), spinner.to_string());
             assert_eq!(cell.fg, expanded_color);
             app.set_bot_visible(true);
@@ -2327,8 +2327,8 @@ mod tests {
         ));
         let area = app.bot_toggle_area;
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(area.x, area.y)].symbol(), "«");
-        assert_eq!(buffer[(area.x, area.bottom() - 1)].fg, app.theme.yellow);
+        assert_eq!(buffer[(area.x + 1, area.y)].symbol(), "«");
+        assert_eq!(buffer[(area.x + 1, area.bottom() - 1)].fg, app.theme.yellow);
         assert_eq!(
             app.tab_activity_label(app.active_tab),
             Some("Waiting for answers")

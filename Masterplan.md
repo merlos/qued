@@ -103,7 +103,10 @@ tab paths. Deletion is explicit, permanent and Cancel-default. Symlink copy/move
 trash/filesystem undo and full metadata preservation remain future improvements.
 Both panes start visible. Files spans the full terminal height outside the vertical
 tabs/content/status layout. Top-corner «/» controls collapse panes to clickable
-one-column rails, leaving document status and messages free of toggle buttons.
+three-column rails with one blank column on either side of the symbols, using
+the original pane background. The Files header simply says Files. The Bot rail
+ends with the editor/content region, above the full-width document status and
+messages, leaving these rows free of toggle buttons.
 Ctrl+Shift+B and `/bot` toggle Bot without losing prompt/history or cancelling
 generation. Each tab owns a stable UUID and typed in-run agent outcome; the single
 live request captures its originating tab UUID. Tab indicators and collapsed Bot's

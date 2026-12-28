@@ -13,6 +13,8 @@ use ratatui::{
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+const COLLAPSED_RAIL_WIDTH: u16 = 3;
+
 pub fn draw(frame: &mut Frame, app: &mut App) {
     app.files_toggle_area = Rect::default();
     app.bot_toggle_area = Rect::default();
@@ -73,7 +75,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let files_width = if app.sidebar_visible {
         app.sidebar_width.min((area.width / 3).max(10))
     } else {
-        1
+        COLLAPSED_RAIL_WIDTH
     };
     let columns = Layout::horizontal([
         Constraint::Length(files_width),
@@ -87,9 +89,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         explorer(frame, app);
     }
     let shell = columns[2];
-    let body_width = shell.width.saturating_sub(u16::from(!app.bot_visible));
+    let body_width = shell.width.saturating_sub(if app.bot_visible {
+        0
+    } else {
+        COLLAPSED_RAIL_WIDTH
+    });
     let tab_height = if area.height >= 11 { 1 } else { 0 };
-    let status = displayed_status_lines(app, body_width as usize, area.height);
+    let status = displayed_status_lines(app, shell.width as usize, area.height);
     let rows = Layout::vertical([
         Constraint::Length(tab_height),
         Constraint::Min(1),
@@ -177,7 +183,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             level.1
         }),
     );
-    let footer = Rect::new(rows[2].x, rows[2].y, body_width, rows[2].height);
+    let footer = rows[2];
     frame.render_widget(Paragraph::new(status), footer);
     if footer.height > 0 {
         frame.render_widget(
@@ -185,7 +191,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             Rect::new(footer.x, footer.bottom() - 1, footer.width, 1),
         );
     }
-    sidebar_controls(frame, app, columns[0], shell, rows[1].y);
+    sidebar_controls(frame, app, columns[0], rows[1]);
     if app.save_prompt.is_some() {
         save_prompt(frame, app);
     } else if app.pending.is_some() {
@@ -209,9 +215,18 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 }
 
-fn sidebar_controls(frame: &mut Frame, app: &mut App, files: Rect, shell: Rect, body_y: u16) {
-    let style = Style::default().fg(app.theme.accent).bg(app.theme.surface);
-    let files_arrow = Rect::new(files.right() - 1, files.y, 1, 1);
+fn sidebar_controls(frame: &mut Frame, app: &mut App, files: Rect, body: Rect) {
+    let style = Style::default().fg(app.theme.accent).bg(app.theme.bg);
+    let files_arrow = Rect::new(
+        if app.sidebar_visible {
+            files.right() - 1
+        } else {
+            files.x + 1
+        },
+        files.y,
+        1,
+        1,
+    );
     app.files_toggle_area = if app.sidebar_visible {
         files_arrow
     } else {
@@ -228,16 +243,21 @@ fn sidebar_controls(frame: &mut Frame, app: &mut App, files: Rect, shell: Rect, 
         app.bot_toggle_area = Rect::new(app.chat_area.x, app.chat_area.y, 1, 1);
         frame.render_widget(Paragraph::new("»").style(style), app.bot_toggle_area);
     } else {
-        let rail = Rect::new(shell.right() - 1, body_y, 1, shell.bottom() - body_y);
+        let rail = Rect::new(
+            body.right() - COLLAPSED_RAIL_WIDTH,
+            body.y,
+            COLLAPSED_RAIL_WIDTH,
+            body.height,
+        );
         app.bot_toggle_area = rail;
         frame.render_widget(Block::default().style(style), rail);
         frame.render_widget(
             Paragraph::new("«").style(style),
-            Rect::new(rail.x, rail.y, 1, 1),
+            Rect::new(rail.x + 1, rail.y, 1, 1),
         );
         frame.render_widget(
             Paragraph::new(bot_indicator(app, 1)),
-            Rect::new(rail.x, rail.bottom() - 1, 1, 1),
+            Rect::new(rail.x + 1, rail.bottom() - 1, 1, 1),
         );
     }
 }
@@ -1552,7 +1572,7 @@ fn highlight_chat_selection(
 }
 
 fn explorer(frame: &mut Frame, app: &mut App) {
-    let block = pane(" Files · Enter opens ", app.focus == Focus::Files, app);
+    let block = pane(" Files ", app.focus == Focus::Files, app);
     let area = block.inner(app.sidebar_area);
     frame.render_widget(block, app.sidebar_area);
     let Some(e) = app.explorer.as_mut() else {
@@ -4485,7 +4505,7 @@ mod tests {
                     assert_eq!(app.chat_area, Rect::default());
                     assert_eq!(app.composer_area, Rect::default());
                     assert!(app.chat_view_rows.is_empty());
-                    assert!(app.editor_area.width + 1 >= shown_width);
+                    assert!(app.editor_area.width + COLLAPSED_RAIL_WIDTH >= shown_width);
                     assert_eq!(app.focus, Focus::Editor);
                     assert!(
                         terminal
@@ -4505,8 +4525,9 @@ mod tests {
                     assert_eq!(app.bot_toggle_area.y, app.chat_area.y);
                     assert_eq!(app.bot_toggle_area.height, 1);
                 } else {
-                    assert_eq!(app.bot_toggle_area.width, 1);
-                    assert_eq!(app.bot_toggle_area.bottom(), height);
+                    assert_eq!(app.bot_toggle_area.width, COLLAPSED_RAIL_WIDTH);
+                    assert_eq!(app.bot_toggle_area.bottom(), app.editor_area.bottom() + 1);
+                    assert!(app.bot_toggle_area.bottom() < height);
                 }
             }
             for files in [false, true] {
@@ -4522,7 +4543,7 @@ mod tests {
                 if !files {
                     assert_eq!(app.sidebar_area, Rect::default());
                     assert_eq!(app.sidebar_divider_area, Rect::default());
-                    assert_eq!(app.files_toggle_area.width, 1);
+                    assert_eq!(app.files_toggle_area.width, COLLAPSED_RAIL_WIDTH);
                     assert_eq!(app.files_toggle_area.height, height);
                 } else {
                     assert!(app.sidebar_area.width > 0);
@@ -4559,8 +4580,9 @@ mod tests {
                     if bot {
                         assert_eq!(app.bot_toggle_area.y, app.chat_area.y);
                     } else {
-                        assert_eq!(app.bot_toggle_area.width, 1);
-                        assert_eq!(app.bot_toggle_area.bottom(), height);
+                        assert_eq!(app.bot_toggle_area.width, COLLAPSED_RAIL_WIDTH);
+                        assert_eq!(app.bot_toggle_area.bottom(), app.editor_area.bottom() + 1);
+                        assert!(app.bot_toggle_area.bottom() < height);
                     }
                     assert!(app.files_toggle_area.right() <= app.bot_toggle_area.x);
                     if !bot {
@@ -4568,11 +4590,7 @@ mod tests {
                         assert!(
                             app.editor_area.height
                                 >= height.saturating_sub(
-                                    status_lines(
-                                        &app,
-                                        app.tab_area.width.saturating_sub(1) as usize
-                                    )
-                                    .len() as u16
+                                    status_lines(&app, app.tab_area.width as usize).len() as u16
                                         + 4
                                 )
                         );
@@ -4584,6 +4602,72 @@ mod tests {
                     assert_eq!(app.tab_area, Rect::default());
                     assert_eq!(app.sidebar_area, Rect::default());
                     assert_eq!(app.composer_area, Rect::default());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_controls_match_pane_background_and_padded_rails_leave_footer_full_width() {
+        for theme in ["mocha", "daylight"] {
+            for (width, height) in [(160, 40), (80, 30), (30, 10)] {
+                for files in [true, false] {
+                    for bot in [true, false] {
+                        let mut app = App::new(None).unwrap();
+                        app.theme = crate::config::Theme::named(theme);
+                        app.sidebar_visible = files;
+                        app.set_bot_visible(bot);
+                        app.notify(Level::Info, "m".repeat(usize::from(width) * 2));
+                        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+                        let buffer = terminal.backend().buffer();
+                        if files {
+                            let header = (app.sidebar_area.x..app.sidebar_area.right())
+                                .map(|x| buffer[(x, app.sidebar_area.y)].symbol())
+                                .collect::<String>();
+                            assert!(header.contains("Files"));
+                            assert!(!header.contains("Enter opens"));
+                        }
+                        let files_arrow_x = if files {
+                            app.files_toggle_area.x
+                        } else {
+                            app.files_toggle_area.x + 1
+                        };
+                        let bot_arrow_x = app.bot_toggle_area.x + u16::from(!bot);
+                        assert_eq!(buffer[(files_arrow_x, 0)].bg, app.theme.bg);
+                        assert_eq!(
+                            buffer[(bot_arrow_x, app.bot_toggle_area.y)].bg,
+                            app.theme.bg
+                        );
+                        for rail in [
+                            (!files).then_some(app.files_toggle_area),
+                            (!bot).then_some(app.bot_toggle_area),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            assert_eq!(rail.width, COLLAPSED_RAIL_WIDTH);
+                            for y in rail.y..rail.bottom() {
+                                for x in [rail.x, rail.right() - 1] {
+                                    assert_eq!(buffer[(x, y)].symbol(), " ");
+                                    assert_eq!(buffer[(x, y)].bg, app.theme.bg);
+                                }
+                            }
+                        }
+                        if !bot {
+                            let rail = app.bot_toggle_area;
+                            let footer_y = rail.bottom();
+                            let expected =
+                                displayed_status_lines(&app, app.tab_area.width as usize, height);
+                            let status = (app.tab_area.x..width)
+                                .map(|x| buffer[(x, footer_y)].symbol())
+                                .collect::<String>();
+                            assert_eq!(status.trim_end(), expected[0].trim_end());
+                            // Message text can use even the columns below the rail.
+                            assert_eq!(buffer[(width - 1, height - 1)].symbol(), "m");
+                            assert_eq!(buffer[(rail.x + 1, rail.bottom() - 1)].symbol(), "○");
+                        }
+                    }
                 }
             }
         }
@@ -4651,9 +4735,12 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();
             let rail = app.bot_toggle_area;
-            assert_eq!(terminal.backend().buffer()[(rail.x, rail.y)].symbol(), "«");
             assert_eq!(
-                terminal.backend().buffer()[(rail.x, rail.bottom() - 1)].symbol(),
+                terminal.backend().buffer()[(rail.x + 1, rail.y)].symbol(),
+                "«"
+            );
+            assert_eq!(
+                terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
                 compact.to_string()
             );
         }
