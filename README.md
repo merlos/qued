@@ -3,7 +3,23 @@
 A Rust terminal Markdown/text editor with a side-by-side or stacked chat pane
 and VS Code-style inline Keep/Undo review of assistant edits.
 
-**Website and documentation:** <https://merlos.github.io/qued/>
+**Website and documentation:** <https://qued.merlos.org/>
+
+<p align="center">
+  <picture>
+    <source srcset="artifacts/video/qued-agent-workflow.webp" type="image/webp">
+    <img src="artifacts/video/qued-agent-workflow.gif" alt="Qued live Agent workflow: enter a prompt, watch the response, and review the resulting inline diff" width="960">
+  </picture>
+</p>
+
+<details>
+<summary>Screenshots: editing, Git, and live Agent review</summary>
+
+![Qued Markdown editor and file explorer](artifacts/video/qued-editor.png)
+![Qued complete-file Git diff](artifacts/video/qued-git-diff.png)
+![Qued live Agent response and inline edit review](artifacts/video/qued-agent-review.png)
+
+</details>
 
 **Early prototype:** offline mock mode is the default. Live AI uses
 [`genai`](https://github.com/jeremychone/rust-genai), a multi-provider Rust library

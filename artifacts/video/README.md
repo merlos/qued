@@ -48,3 +48,21 @@ The soundtrack is generated locally by the script. No TTS or downloaded music
 is used. The AI segment is a real Agent request: the video shows the typed
 prompt, streamed response, inline diff, and Keep action. The script waits for
 the document save rather than assuming a fixed model response time.
+
+The same run also generates:
+
+- Three 1920×1080 PNG screenshots
+- `qued-agent-workflow.webp`, a 15-second animated WebP
+- `qued-agent-workflow.gif`, a broadly compatible fallback
+- `qued-showcase-timeline.json` for re-rendering
+
+By default these media files and both MP4s are copied to
+`website/public/media`. Pass `--no-website-sync` to keep outputs only in this
+directory. Website development and builds also copy them automatically; only
+the canonical assets here need to be committed.
+
+Run the offline media pipeline regression checks with:
+
+```sh
+python3 tests/showcase_media_test.py
+```

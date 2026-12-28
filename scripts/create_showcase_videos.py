@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = ROOT / "artifacts" / "video"
 DEFAULT_MODEL = "AgentHub::ollama/gemma4:e4b"
+PUBLIC_URL = "qued.merlos.org"
 FONT_REGULAR = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
 FONT_BOLD = "/usr/share/fonts/noto/NotoSans-Bold.ttf"
 
@@ -478,7 +479,7 @@ def showcase_filter(timeline: dict[str, float]) -> str:
 color=c=0x11111b:s=1920x1080:d=3:r=30,drawbox=x=140:y=250:w=18:h=420:color=0xcba6f7:t=fill,drawtext=fontfile={FONT_BOLD}:text='QUED':fontcolor=0xcba6f7:fontsize=122:x=205:y=285,drawtext=fontfile={FONT_REGULAR}:text='Write. Review. Ship.':fontcolor=white:fontsize=54:x=215:y=465,drawtext=fontfile={FONT_REGULAR}:text='A terminal editor for focused work':fontcolor=0xa6adc8:fontsize=30:x=218:y=550[title];
 [0:v]trim=start=0:end={duration:.3f},setpts={speed:.8f}*PTS,scale=1920:1080:flags=lanczos,fps=30[master];
 color=c=0x181825:s=1920x1080:d=10:r=30,drawtext=fontfile={FONT_BOLD}:text='BUILT FOR FLOW':fontcolor=0xcba6f7:fontsize=76:x=(w-text_w)/2:y=270,drawtext=fontfile={FONT_REGULAR}:text='UTF-8 editing  •  Project files  •  Git  •  Safe edit review':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=440,drawtext=fontfile={FONT_REGULAR}:text='Keyboard-first. Mouse-friendly. Your work stays visible.':fontcolor=0xa6adc8:fontsize=30:x=(w-text_w)/2:y=535[features];
-color=c=0x11111b:s=1920x1080:d=5:r=30,drawtext=fontfile={FONT_BOLD}:text='QUED':fontcolor=0xcba6f7:fontsize=104:x=(w-text_w)/2:y=270,drawtext=fontfile={FONT_REGULAR}:text='Terminal editing, thoughtfully assisted.':fontcolor=white:fontsize=42:x=(w-text_w)/2:y=445,drawtext=fontfile={FONT_REGULAR}:text='github.com/merlos/qued':fontcolor=0x89b4fa:fontsize=30:x=(w-text_w)/2:y=550[outro];
+color=c=0x11111b:s=1920x1080:d=5:r=30,drawtext=fontfile={FONT_BOLD}:text='QUED':fontcolor=0xcba6f7:fontsize=104:x=(w-text_w)/2:y=270,drawtext=fontfile={FONT_REGULAR}:text='Terminal editing, thoughtfully assisted.':fontcolor=white:fontsize=42:x=(w-text_w)/2:y=445,drawtext=fontfile={FONT_REGULAR}:text='{PUBLIC_URL}':fontcolor=0x89b4fa:fontsize=30:x=(w-text_w)/2:y=550[outro];
 [title][master][features][outro]concat=n=4:v=1:a=0[base];
 [base]drawbox=x=38:y=h-164:w=920:h=104:color=0x11111bdd:t=fill:enable='between(t,3,75)',drawtext=fontfile={FONT_BOLD}:text='FAST MARKDOWN EDITING':fontcolor=0xcba6f7:fontsize=38:x=70:y=h-135:enable='between(t,{editing:.3f},{git_status:.3f})',drawtext=fontfile={FONT_BOLD}:text='GIT STATUS — BUILT IN':fontcolor=0xa6e3a1:fontsize=38:x=70:y=h-135:enable='between(t,{git_status:.3f},{git_diff:.3f})',drawtext=fontfile={FONT_BOLD}:text='FULL-FILE DIFFS • WORD HIGHLIGHTS':fontcolor=0xa6e3a1:fontsize=34:x=70:y=h-132:enable='between(t,{git_diff:.3f},{files:.3f})',drawtext=fontfile={FONT_BOLD}:text='PROJECT FILES — ALWAYS IN REACH':fontcolor=0x89b4fa:fontsize=34:x=70:y=h-132:enable='between(t,{files:.3f},{prompt:.3f})',drawtext=fontfile={FONT_BOLD}:text='YOUR PROMPT → LIVE AGENT RESPONSE':fontcolor=0xf9e2af:fontsize=34:x=70:y=h-132:enable='between(t,{prompt:.3f},{completed:.3f})',drawtext=fontfile={FONT_BOLD}:text='INLINE DIFF • KEEP OR UNDO':fontcolor=0xa6e3a1:fontsize=36:x=70:y=h-134:enable='between(t,{completed:.3f},{kept:.3f})',drawtext=fontfile={FONT_BOLD}:text='CHAT OR AGENT • BUILT-IN ROLES':fontcolor=0xcba6f7:fontsize=34:x=70:y=h-132:enable='between(t,{kept:.3f},{collapse:.3f})',drawtext=fontfile={FONT_BOLD}:text='COLLAPSIBLE, RESPONSIVE WORKSPACE':fontcolor=0x89b4fa:fontsize=34:x=70:y=h-132:enable='between(t,{collapse:.3f},75)'[vout];
 [1:a]atrim=duration=90,asetpts=PTS-STARTPTS,volume=0.75,afade=t=out:st=87:d=3[aout]
@@ -500,7 +501,7 @@ color=c=0x11111b:s=1920x1080:d=2:r=30,drawtext=fontfile={FONT_BOLD}:text='QUED':
 [0:v]trim=start={prompt:.3f}:end={prompt + 5:.3f},setpts=PTS-STARTPTS,scale=1920:1080:flags=lanczos,fps=30[s3];
 [0:v]trim=start={response_start:.3f}:end={completed:.3f},setpts=PTS-STARTPTS,scale=1920:1080:flags=lanczos,fps=30,tpad=stop_mode=clone:stop_duration={response_padding:.3f}[s4];
 [0:v]trim=start={inline_diff:.3f}:end={inline_diff + 5:.3f},setpts=PTS-STARTPTS,scale=1920:1080:flags=lanczos,fps=30[s5];
-color=c=0x181825:s=1920x1080:d=5:r=30,drawtext=fontfile={FONT_BOLD}:text='QUED':fontcolor=0xcba6f7:fontsize=92:x=(w-text_w)/2:y=315,drawtext=fontfile={FONT_REGULAR}:text='Terminal editing, thoughtfully assisted.':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=465,drawtext=fontfile={FONT_REGULAR}:text='github.com/merlos/qued':fontcolor=0x89b4fa:fontsize=27:x=(w-text_w)/2:y=545[outro];
+color=c=0x181825:s=1920x1080:d=5:r=30,drawtext=fontfile={FONT_BOLD}:text='QUED':fontcolor=0xcba6f7:fontsize=92:x=(w-text_w)/2:y=315,drawtext=fontfile={FONT_REGULAR}:text='Terminal editing, thoughtfully assisted.':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=465,drawtext=fontfile={FONT_REGULAR}:text='{PUBLIC_URL}':fontcolor=0x89b4fa:fontsize=27:x=(w-text_w)/2:y=545[outro];
 [title][s1][s2][s3][s4][s5][outro]concat=n=7:v=1:a=0[base];
 [base]drawbox=x=40:y=h-170:w=900:h=110:color=0x11111be6:t=fill:enable='between(t,2,25)',drawtext=fontfile={FONT_BOLD}:text='EDIT AT SPEED':fontcolor=0xcba6f7:fontsize=42:x=70:y=h-140:enable='between(t,2,6)',drawtext=fontfile={FONT_BOLD}:text='GIT — IN CONTEXT':fontcolor=0xa6e3a1:fontsize=42:x=70:y=h-140:enable='between(t,6,10)',drawtext=fontfile={FONT_BOLD}:text='PROMPT THE AGENT':fontcolor=0xf9e2af:fontsize=42:x=70:y=h-140:enable='between(t,10,15)',drawtext=fontfile={FONT_BOLD}:text='WATCH THE LIVE RESPONSE':fontcolor=0xcba6f7:fontsize=38:x=70:y=h-138:enable='between(t,15,20)',drawtext=fontfile={FONT_BOLD}:text='REVIEW EVERY CHANGE':fontcolor=0xa6e3a1:fontsize=40:x=70:y=h-140:enable='between(t,20,25)'[vout];
 [1:a]atrim=duration=30,asetpts=PTS-STARTPTS,volume=0.8,afade=t=out:st=27:d=3[aout]
@@ -548,6 +549,111 @@ def render(master: Path, music: Path, output: Path, graph: str, duration: int) -
     )
 
 
+def generate_media(
+    master: Path,
+    timeline: dict[str, float],
+    teaser: Path,
+    showcase: Path,
+    output_dir: Path,
+    *,
+    sync_website: bool,
+) -> None:
+    screenshots = {
+        "qued-editor.png": timeline["Markdown editing"] + 3,
+        "qued-git-diff.png": timeline["Git diff"] + 4,
+        "qued-agent-review.png": timeline["Inline Agent diff"] + 2,
+    }
+    for name, timestamp in screenshots.items():
+        run(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "warning",
+                "-ss",
+                f"{timestamp:.3f}",
+                "-i",
+                str(master),
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                "-vf",
+                "scale=1920:1080:flags=lanczos",
+                str(output_dir / name),
+            ]
+        )
+
+    animated_webp = output_dir / "qued-agent-workflow.webp"
+    run(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-ss",
+            "10",
+            "-t",
+            "15",
+            "-i",
+            str(teaser),
+            "-an",
+            "-vf",
+            "fps=10,scale=960:-2:flags=lanczos",
+            "-c:v",
+            "libwebp",
+            "-lossless",
+            "0",
+            "-compression_level",
+            "6",
+            "-q:v",
+            "65",
+            "-loop",
+            "0",
+            str(animated_webp),
+        ]
+    )
+    animated_gif = output_dir / "qued-agent-workflow.gif"
+    run(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-ss",
+            "10",
+            "-t",
+            "15",
+            "-i",
+            str(teaser),
+            "-filter_complex",
+            (
+                "[0:v]fps=8,scale=800:-2:flags=lanczos,split[a][b];"
+                "[a]palettegen=max_colors=128[p];"
+                "[b][p]paletteuse=dither=bayer:bayer_scale=5"
+            ),
+            "-loop",
+            "0",
+            str(animated_gif),
+        ]
+    )
+
+    if sync_website:
+        website_media = ROOT / "website" / "public" / "media"
+        website_media.mkdir(parents=True, exist_ok=True)
+        for source in (
+            teaser,
+            showcase,
+            animated_webp,
+            animated_gif,
+            *(output_dir / name for name in screenshots),
+        ):
+            shutil.copy2(source, website_media / source.name)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -587,6 +693,11 @@ def main() -> None:
         "--no-build",
         action="store_true",
         help="Use target/debug/qued without running cargo build",
+    )
+    parser.add_argument(
+        "--no-website-sync",
+        action="store_true",
+        help="Do not copy rendered videos and images into website/public/media",
     )
     args = parser.parse_args()
 
@@ -634,6 +745,14 @@ def main() -> None:
         showcase = args.output_dir / "qued-showcase-90s.mp4"
         render(master, music, teaser, teaser_filter(timeline), 30)
         render(master, music, showcase, showcase_filter(timeline), 90)
+        generate_media(
+            master,
+            timeline,
+            teaser,
+            showcase,
+            args.output_dir,
+            sync_website=not args.no_website_sync,
+        )
         print(f"\nCreated:\n  {teaser}\n  {showcase}\n  {timeline_path}")
 
 

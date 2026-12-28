@@ -14,7 +14,8 @@ const url = (path: string) => `${base}${path.replace(/^\//, '')}`;
     <meta property="og:description" content="A terminal editor with automatically saved AI edits and inline Keep/Undo review." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={new URL(base, Astro.site)} />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content={new URL(url('media/qued-agent-review.png'), Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="canonical" href={new URL(base, Astro.site)} />
     <link rel="icon" href={url('favicon.svg')} />
     <title>Qued — AI edits, on your terms</title>
@@ -73,6 +74,32 @@ const url = (path: string) => `${base}${path.replace(/^\//, '')}`;
         </div>
       </section>
 
+      <section class="showcase wrap" id="showcase">
+        <div class="showcase-heading">
+          <div>
+            <p class="section-kicker">SEE QUED IN ACTION</p>
+            <h2>Prompt. Stream.<br />Review every change.</h2>
+          </div>
+          <p>Watch a real Agent request move from a typed instruction to a streamed response and an editable red/green diff. The model and prompt remain visible throughout.</p>
+        </div>
+        <div class="video-grid">
+          <article class="video-card video-card-main">
+            <div class="video-label"><span>FULL SHOWCASE</span><span>90 SEC</span></div>
+            <video controls playsinline preload="metadata" poster={url('media/qued-agent-review.png')}>
+              <source src={url('media/qued-showcase-90s.mp4')} type="video/mp4" />
+              Your browser does not support embedded video.
+            </video>
+          </article>
+          <article class="video-card">
+            <div class="video-label"><span>QUICK TOUR</span><span>30 SEC</span></div>
+            <video controls playsinline muted preload="metadata" poster={url('media/qued-git-diff.png')}>
+              <source src={url('media/qued-teaser-30s.mp4')} type="video/mp4" />
+              Your browser does not support embedded video.
+            </video>
+          </article>
+        </div>
+      </section>
+
       <section class="principles wrap">
         <p class="section-kicker">BUILT FOR CONTROL</p>
         <h2>Assistance without surrender.</h2>
@@ -111,8 +138,9 @@ const url = (path: string) => `${base}${path.replace(/^\//, '')}`;
   .wrap{width:min(1180px,calc(100% - 40px));margin:auto}.nav{height:84px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #252a21}.brand{display:flex;align-items:center;gap:11px;font:600 19px 'JetBrains Mono'}.brand img{width:34px}.nav nav{display:flex;align-items:center;gap:32px;color:#aab0a2;font-size:14px}.nav a:hover{color:#c8f98c}.nav .github{border:1px solid #363d31;padding:10px 15px;color:#e4e8de}
   .hero{min-height:760px;padding:110px 0 120px;display:grid;grid-template-columns:.82fr 1.18fr;gap:65px;align-items:center}.eyebrow,.section-kicker{font:600 11px 'JetBrains Mono';letter-spacing:.14em;color:#a8db69}.eyebrow span{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a8db69;box-shadow:0 0 14px #a8db69;margin-right:7px}.hero h1{font-size:clamp(52px,6vw,86px);line-height:.96;letter-spacing:-.065em;margin:22px 0 28px}.hero h1 em{font-style:normal;color:#b9ef78}.lede{font-size:18px;line-height:1.65;color:#aeb4a8;max-width:590px}.actions{display:flex;align-items:center;gap:13px;margin-top:36px}.primary,.secondary{display:inline-flex;align-items:center;gap:24px;padding:15px 20px;font:600 13px 'JetBrains Mono'}.primary{color:#11150d;background:#b8ee77}.primary:hover{background:#d1ffa0}.secondary{border:1px solid #343a30;color:#dce1d6}.secondary:hover{border-color:#b8ee77;color:#b8ee77}.fine{font:400 10px 'JetBrains Mono';color:#687063;margin-top:20px}
   .terminal-shell{border:1px solid #3a4234;background:#11140f;box-shadow:0 35px 90px #0009;transform:perspective(1200px) rotateY(-2deg)}.terminal-top{height:42px;border-bottom:1px solid #31372d;display:flex;align-items:center;gap:7px;padding:0 14px;color:#70776b;font:10px 'JetBrains Mono'}.terminal-top i{width:8px;height:8px;border-radius:50%;background:#3f463a}.terminal-top span{margin:auto}.terminal{height:390px;display:grid;grid-template-columns:1.03fr .97fr;font-family:'JetBrains Mono';font-size:11px}.editor-pane,.chat-pane{padding:17px;overflow:hidden}.editor-pane{border-right:1px solid #30362c}.pane-label{font-size:9px;letter-spacing:.11em;color:#6e7669;border-bottom:1px solid #272c24;padding-bottom:11px}.pane-label b{float:right;color:#aeb5a7;font-weight:400}.editor-pane pre{font:11px/2 'JetBrains Mono';color:#aeb4a8;margin-top:22px}.line{display:inline-block;width:18px;color:#485044}.editor-pane strong{color:#d7f5b2}.editor-pane mark{background:#2a3d1d;color:#c5ed95}.cursor{border-left:2px solid #b8ee77}.prompt{color:#cad0c5;line-height:1.7;margin:20px 0}.proposal{background:#0b0e0a;border:1px solid #30372c;padding:14px;margin-top:35px}.proposal small{color:#737c6d;letter-spacing:.12em}.proposal p{margin:12px 0 0;white-space:nowrap}.minus{color:#d87979;background:#3d1e1e77}.plus{color:#b8e684;background:#21381977}.review{margin-top:28px;color:#737a6e}.review span{color:#c9ef9a;border:1px solid #4a5540;padding:3px 6px;margin-left:10px}.status{height:28px;background:#a9dc6a;color:#15200d;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:600 9px 'JetBrains Mono'}
+  .showcase{padding:115px 0;border-top:1px solid #252a21}.showcase-heading{display:grid;grid-template-columns:1.25fr .75fr;gap:70px;align-items:end;margin-bottom:48px}.showcase h2{font-size:clamp(38px,5vw,64px);letter-spacing:-.05em;line-height:1.05;margin:18px 0 0}.showcase-heading>p{color:#92998e;line-height:1.7;font-size:15px;margin:0 0 8px}.video-grid{display:grid;grid-template-columns:1.7fr 1fr;gap:20px;align-items:start}.video-card{background:#11140f;border:1px solid #30362c;box-shadow:0 28px 70px #0007;overflow:hidden}.video-label{height:42px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #30362c;color:#858d80;font:10px 'JetBrains Mono';letter-spacing:.1em}.video-card video{display:block;width:100%;aspect-ratio:16/9;background:#11111b}.video-card-main{grid-row:span 2}
   .principles{padding:115px 0;border-top:1px solid #252a21}.principles h2,.workflow h2,.cta h2{font-size:clamp(38px,5vw,64px);letter-spacing:-.05em;line-height:1.05;margin:18px 0 55px}.cards{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #30362c}.cards article{padding:36px 38px 10px 0}.cards article+article{border-left:1px solid #30362c;padding-left:38px}.cards span{font:11px 'JetBrains Mono';color:#8ec751}.cards h3{font-size:20px;margin:35px 0 14px}.cards p,.cta>p{color:#92998e;line-height:1.7;font-size:15px}
   .workflow{padding:115px 0;display:grid;grid-template-columns:1fr 1fr;gap:100px;border-top:1px solid #252a21}.workflow ol{list-style:none;margin:0;padding:0}.workflow li{display:flex;gap:28px;padding:26px 0;border-bottom:1px solid #30362c}.workflow li b{font:11px 'JetBrains Mono';color:#91c854}.workflow strong{font-size:17px}.workflow p{margin:7px 0 0;color:#838b7f;font-size:14px}.cta{text-align:center;padding:140px 20px;border-top:1px solid #252a21}.cta h2{margin-bottom:24px}.cta>p{max-width:600px;margin:auto}.cta .actions{justify-content:center}footer{height:100px;border-top:1px solid #252a21;display:flex;align-items:center;justify-content:space-between;color:#656c61;font:10px 'JetBrains Mono'}
-  @media(max-width:900px){.hero{grid-template-columns:1fr;padding-top:80px}.terminal-shell{transform:none}.workflow{grid-template-columns:1fr;gap:20px}.cards{grid-template-columns:1fr}.cards article+article{border-left:0;border-top:1px solid #30362c;padding-left:0}.nav nav a:not(.github){display:none}}
-  @media(max-width:580px){.wrap{width:min(100% - 26px,1180px)}.hero{padding:60px 0 80px}.hero h1{font-size:54px}.actions{align-items:stretch;flex-direction:column}.actions a{justify-content:center}.terminal{height:auto;grid-template-columns:1fr}.editor-pane{border-right:0;border-bottom:1px solid #30362c}.chat-pane{min-height:300px}.principles,.workflow{padding:80px 0}.nav .github{padding:9px}.cta{padding:90px 13px}footer{flex-direction:column;justify-content:center;gap:10px}}
+  @media(max-width:900px){.hero{grid-template-columns:1fr;padding-top:80px}.terminal-shell{transform:none}.showcase-heading,.video-grid,.workflow{grid-template-columns:1fr;gap:20px}.showcase-heading{align-items:start}.cards{grid-template-columns:1fr}.cards article+article{border-left:0;border-top:1px solid #30362c;padding-left:0}.nav nav a:not(.github){display:none}}
+  @media(max-width:580px){.wrap{width:min(100% - 26px,1180px)}.hero{padding:60px 0 80px}.hero h1{font-size:54px}.actions{align-items:stretch;flex-direction:column}.actions a{justify-content:center}.terminal{height:auto;grid-template-columns:1fr}.editor-pane{border-right:0;border-bottom:1px solid #30362c}.chat-pane{min-height:300px}.showcase,.principles,.workflow{padding:80px 0}.nav .github{padding:9px}.cta{padding:90px 13px}footer{flex-direction:column;justify-content:center;gap:10px}}
 </style>
