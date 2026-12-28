@@ -1876,7 +1876,15 @@ fn git_sidebar(frame: &mut Frame, app: &mut App) {
         );
         return;
     }
-    let composer_height = if area.height >= 9 { 4 } else { 2 }.min(area.height);
+    let message = &app.git.message;
+    let wrapped_rows = crate::app::composer_rows(&message.text, usize::from(area.width).max(1));
+    // Grow with visual lines, reserving space for the button and file list.
+    let minimum = if area.height >= 9 { 3 } else { 1 };
+    let maximum = usize::from(area.height.saturating_sub(4))
+        .max(1)
+        .min(usize::from(area.height / 2).max(1));
+    let text_height = wrapped_rows.len().max(minimum).min(maximum);
+    let composer_height = (text_height as u16 + 1).min(area.height);
     let composer = Rect::new(
         area.x,
         area.y,
@@ -1884,29 +1892,51 @@ fn git_sidebar(frame: &mut Frame, app: &mut App) {
         composer_height.saturating_sub(1),
     );
     app.git.composer_area = composer;
-    let message = &app.git.message;
-    let (row, _) = message.line_column();
+    let (row, column) = crate::git::message_cursor(message, &wrapped_rows);
     let start = row.saturating_sub(usize::from(composer.height.saturating_sub(1)));
-    let column = message.display_column();
-    let horizontal = column.saturating_sub(usize::from(composer.width.saturating_sub(1)));
+    app.git.composer_scroll = start;
     let lines = if message.text.is_empty() {
         vec![Line::styled(
             "Commit message…",
             Style::default().fg(app.theme.muted),
         )]
     } else {
-        message
-            .text
-            .split('\n')
+        wrapped_rows
+            .iter()
             .skip(start)
             .take(usize::from(composer.height))
-            .map(|line| Line::from(safe(line)))
+            .map(|row| {
+                let mut column = 0;
+                let selection = message.selection();
+                let spans = message.text[row.start..row.end]
+                    .grapheme_indices(true)
+                    .map(|(byte, grapheme)| {
+                        let width = grapheme_width(grapheme, column);
+                        column += width;
+                        let style = if selection
+                            .as_ref()
+                            .is_some_and(|range| range.contains(&(row.start + byte)))
+                        {
+                            Style::default().bg(app.theme.selection)
+                        } else {
+                            Style::default()
+                        };
+                        Span::styled(
+                            if grapheme == "\t" {
+                                " ".repeat(width)
+                            } else {
+                                safe(grapheme)
+                            },
+                            style,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                Line::from(spans)
+            })
             .collect()
     };
     frame.render_widget(
-        Paragraph::new(lines)
-            .scroll((0, horizontal.min(u16::MAX as usize) as u16))
-            .style(Style::default().bg(app.theme.surface).fg(app.theme.fg)),
+        Paragraph::new(lines).style(Style::default().bg(app.theme.surface).fg(app.theme.fg)),
         composer,
     );
     if app.focus == Focus::Files
@@ -1915,14 +1945,26 @@ fn git_sidebar(frame: &mut Frame, app: &mut App) {
         && composer.height > 0
     {
         frame.set_cursor_position((
-            composer.x + (column - horizontal).min(usize::from(composer.width - 1)) as u16,
+            composer.x + column.min(usize::from(composer.width - 1)) as u16,
             composer.y + (row - start).min(usize::from(composer.height - 1)) as u16,
         ));
     }
     let commit = Rect::new(area.x, area.y + composer_height - 1, area.width, 1);
     app.git.commit_area = commit;
     frame.render_widget(
-        Paragraph::new("[Commit staged]").style(Style::default().fg(if app.git_commit_enabled() {
+        Paragraph::new(
+            if app
+                .git
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.changes.iter().any(crate::git::Change::staged))
+            {
+                "[Commit staged]"
+            } else {
+                "[Commit]"
+            },
+        )
+        .style(Style::default().fg(if app.git_commit_enabled() {
             app.theme.green
         } else {
             app.theme.muted
@@ -3809,6 +3851,64 @@ mod tests {
             unborn: false,
         });
         app
+    }
+
+    #[test]
+    fn commit_composer_wraps_grows_scrolls_and_maps_unicode_mouse_and_keys() {
+        use crate::git::Area;
+        use crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = git_fixture();
+        app.git.area = Area::Composer;
+        app.git.message = crate::document::Document::default();
+        app.sidebar_width = 26;
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let initial = app.git.composer_area.height;
+        let message = "界e\u{301}👩‍💻 first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth";
+        app.git.message.insert(message);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(app.git.composer_area.height > initial);
+        assert_eq!(app.git.message.text, message); // Soft wrapping inserts no newlines.
+        let rows = crate::app::composer_rows(message, usize::from(app.git.composer_area.width));
+        assert!(rows.len() > 3);
+        let composer = app.git.composer_area;
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: composer.x,
+            row: composer.y + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.git.message.cursor, rows[1].start);
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.git.message.cursor, rows[2].start);
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(app.git.message.cursor, rows[1].start);
+        assert!(app.git.message.selection().is_some());
+        app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(app.git.message.cursor, rows[1].start);
+        app.git.message.move_to(0, false);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: composer.x + 2,
+            row: composer.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.git.message.cursor, "界".len());
+        app.git.message.insert(&"\nmore text".repeat(50));
+        app.git.message.move_to(app.git.message.text.len(), false);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert!(app.git.composer_scroll > 0);
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert!(app.git.composer_area.contains(cursor));
+        assert!(app.git.commit_area.y < app.sidebar_area.bottom() - 2);
+        app.git.message = crate::document::Document::default();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert_eq!(app.git.composer_area.height, initial);
+        assert_eq!(app.git.composer_scroll, 0);
     }
 
     #[test]

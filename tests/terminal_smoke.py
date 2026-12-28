@@ -193,6 +193,7 @@ class SmokeTests(unittest.TestCase):
             self.addCleanup(app.close)
             app.send(b"\x1b[103;6u", b"M note.md")
             app.send(b"\x1b[B\x1b[B\r", b"read-only")
+            app.wait_for(b"note.md (diff)")
             app.wait_for(b"Auto: Inline")  # Actual diff pane, not terminal width.
             app.send(b"\x1b[H", b"original line 0")
             app.send(b"\x1b[F", b"original line 59")
@@ -201,9 +202,49 @@ class SmokeTests(unittest.TestCase):
             app.send(b"n", b"Change 1 of 2")
             app.send(b"n", b"Change 2 of 2")
             app.send(b"p", b"Change 1 of 2")
+            app.send(b"\x1b[5;5~", b"revised line 20")  # Ctrl+PageUp: editable tab.
+            app.send(b"\x1b[6;5~", b"Change 1 of 2")  # Diff retained across tab switches.
             self.assertEqual(doc.read_text(), saved)
             self.assertTrue(git("status", "--porcelain").startswith("M") or git("status", "--porcelain").startswith(" M"))
             app.send(b"\x1b", b"Space")
+            app.send(b"\x11")
+            app.finish()
+
+    def test_git_commit_with_nothing_staged_asks_before_saving_and_staging(self):
+        with tempfile.TemporaryDirectory(prefix="qued-confirm-commit-") as directory:
+            root = Path(directory)
+            workspace = root / "repo"
+            workspace.mkdir()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(workspace), *args], stderr=subprocess.PIPE).decode().strip()
+            git("init", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            git("config", "core.hooksPath", str(root / "no-hooks"))
+            doc = workspace / "note.md"
+            doc.write_text("base\n")
+            git("add", ".")
+            git("commit", "-m", "base")
+            unopened = workspace / "other.md"
+            unopened.write_text("unopened\n")
+            app = TerminalApp(doc, root / "config", working_directory=workspace)
+            self.addCleanup(app.close)
+            app.send(b"\x1b[200~local \x1b[201~", b"local")
+            app.send(b"\x1b[103;6u", b"? other.md")
+            app.send(b"\x1b[17~")  # F6: commit composer
+            message = "Commit with explicit consent\n\nBody wraps without changing the submitted message."
+            app.send(b"\x1b[200~" + message.encode() + b"\x1b[201~", b"Commit with")
+            app.send(b"\x1b[13;5u", b"Save & stage all?")
+            self.assertEqual(doc.read_text(), "base\n")
+            self.assertEqual(git("diff", "--cached"), "")
+            app.send(b"\r")  # Cancel, selected by default.
+            app.send(b"\x1b[13;5u", b"Save & stage all?")
+            app.send(b"\x1b[B\r", b"Staging all and committing complete")
+            self.assertEqual(doc.read_text(), "local base\n")
+            self.assertEqual(git("show", "HEAD:other.md"), "unopened")
+            self.assertEqual(git("log", "-1", "--format=%B"), message)
+            self.assertEqual(git("status", "--porcelain"), "")
             app.send(b"\x11")
             app.finish()
 

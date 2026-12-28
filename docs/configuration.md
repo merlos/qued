@@ -206,14 +206,14 @@ cycles agent/mode pairs. F6 navigates within the sidebar instead.
 | Range selection | Shift+Up / Shift+Down | Select files within one section. |
 | Toggle selection | Ctrl+Space | Toggle the current file. |
 | Stage / unstage | Space | Stage selected Changes or unstage selected Staged Changes. On a section header, toggle expansion only. |
-| Inspect diff | Enter | Open a read-only staged/unstaged diff; a section header toggles expansion. |
-| Commit staged | Ctrl+Enter (commit composer only) | Commit staged changes; message and staged changes are required, conflicts block commit. |
+| Inspect diff | Enter | Open/refresh a read-only `filename (diff)` tab for the selected file/version; other diff/editable tabs remain open. A section header toggles expansion. |
+| Commit | Ctrl+Enter (commit composer only) | Commit staged changes. With nothing staged, ask to save named open repository buffers, stage all changes and commit; Cancel is selected by default. A message is required; conflicts and save errors block commit. |
 | Message newline | Enter (commit composer) | Insert a newline; pasted text never submits. |
-| Message editing | Arrows / Home / End / Shift+arrows / Ctrl+A/C/X/V/Z/Y | Edit Unicode text with selection, internal clipboard, and undo/redo. |
+| Message editing | Arrows / Home / End / Shift+arrows / Ctrl+A/C/X/V/Z/Y | Edit Unicode text with visual-row navigation, selection, internal clipboard, and undo/redo. Text soft-wraps and the box grows to a bounded height, then scrolls. |
 | Refresh local status | F5 | Refresh without network access. |
 | Context menu | Shift+F10 / right-click | File, section, or repository actions; includes Stage All/Unstage All, Commit, Fetch, Pull, Push and Sync. |
 | Clear / leave | Escape | Close menu/diff, clear multi-selection, or return to editor; retain commit draft. |
-| Diff navigation | Up / Down / PageUp / PageDown / Home / End | Scroll the read-only diff. Enter opens the editable file; Escape returns to Git. |
+| Diff navigation | Up / Down / PageUp / PageDown / Home / End | Scroll the read-only diff tab. Enter opens/activates its editable file without closing the diff; Escape closes the active diff tab and returns to Git. Normal tab navigation retains previews. Ctrl+W/× closes a tab. |
 | Diff view | `v` (diff focus) | Cycle Auto → Inline → Side-by-side. Auto selects side-by-side at 120 actual diff-area columns. Explicit Side-by-side temporarily falls back to inline below 60 columns without forgetting the choice. |
 | Diff view menu | Click `▤` label / Shift+F10 (diff focus) | Choose Auto, Inline, Side-by-side, or optional Raw; preserve source-line location when changing full-file modes. |
 | Next / previous diff change | `n` / `p` (diff focus) | Jump between changes in complete-file views, with change counts and all unchanged context visible. |
@@ -223,6 +223,9 @@ cycles agent/mode pairs. F6 navigates within the sidebar instead.
 Ctrl+Enter in the editor retains its live-review Keep action; Git composer focus
 does not resolve document review. The Commit button and context menu provide a
 fallback when a terminal cannot distinguish Ctrl+Enter.
+Clicking the commit message places the cursor in its wrapped visual row; wrapped
+lines do not insert newlines into the submitted message. The Commit button asks
+for save/stage-all confirmation only when no changes are already staged.
 
 ### Available YAML editor actions
 

@@ -209,7 +209,10 @@ multiple-repository selection are not implemented.
 - Arrows, Home/End, and PageUp/Down navigate; Left/Right collapses/expands sections.
   Shift+arrows/Shift+click selects a range within one section; Ctrl+Space/Ctrl+click
   toggles files.
-- Enter or an ordinary click opens a **read-only diff** in the editor area.
+- Enter or an ordinary click opens a **read-only `filename (diff)` tab**.
+  Different files have independent tabs and scroll positions; staged and unstaged
+  versions of the same file have separate tabs. Reopening the same file/version
+  refreshes its existing diff tab. Editable tabs and unsaved buffers stay separate.
   It shows the **complete file**, including all unchanged lines, with old/new
   line numbers, red removals, green additions, and stronger changed-word highlights.
   Long lines soft-wrap without changing source text. No context is collapsed.
@@ -235,7 +238,9 @@ multiple-repository selection are not implemented.
   **`n` / `p`** jumps to next/previous change in full-file views. Arrows,
   PageUp/PageDown, Home/End, or the wheel scroll through all contents.
   Escape closes the diff; Enter opens the editable file when it still exists.
-  Document-tab navigation closes the preview. Missing final newlines are indicated.
+  Tab navigation retains each preview; **Ctrl+W** or its **×** closes it.
+  Enter activates an existing editable tab or opens a new one, retaining the diff.
+  Missing final newlines are indicated.
   Binary/non-UTF-8 files, symlinks/submodules, and files exceeding the detailed
   preview limit (1 MiB combined text / 20,000 combined lines) show an explicit
   fallback summary rather than a truncated file.
@@ -245,11 +250,22 @@ multiple-repository selection are not implemented.
 - Git stages **saved disk content**, never unsaved editor text. Save selected
   unsaved files separately first; Qued warns rather than saving silently.
   Unstaging changes only the index, never your working files.
-- **F6** moves from the list to the multiline commit composer. Enter inserts a
-  newline; **Ctrl+Enter** commits staged changes only. The **Commit staged**
-  button or Shift+F10 menu is the portable fallback. Empty messages, no staged
-  files, and unresolved conflicts prevent commit. Failed commits retain the draft;
-  success clears the submitted draft. Nothing is automatically staged or pushed.
+- **F6** moves from the list to the multiline commit composer. Text **soft-wraps**
+  without inserting newlines; the box grows with visual lines up to a bounded
+  height that leaves the file list visible, then scrolls to keep the cursor visible.
+  Arrows and Home/End navigate visual rows; mouse clicks place the cursor.
+  Enter inserts an actual newline; pasted text never submits.
+- **Ctrl+Enter**, the **Commit** button, or Shift+F10 commits existing staged
+  changes only. If **nothing is staged**, Qued asks **Save & stage all?** with
+  **Cancel selected by default**. Confirming saves dirty named open repository
+  buffers, stages all current repository changes (including unopened/untracked
+  files and deletions), then commits the submitted message. This is explicit
+  consent, not automatic saving/staging. Save errors or external-change guards
+  stop staging/commit; unnamed or outside-repository dirty buffers must be saved
+  separately first. Finish agent/edit review before confirming.
+  Empty messages and unresolved conflicts prevent commit. Failed commits retain
+  the draft and already saved/staged changes; success clears the submitted draft.
+  Nothing is automatically pushed.
 - Right-click or **Shift+F10** opens file/section/repository actions.
   Escape closes menus, clears selection, or leaves the sidebar; commit drafts
   remain in memory for this run and are not persisted.

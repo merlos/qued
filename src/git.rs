@@ -56,17 +56,22 @@ pub const KEYS: &[(&str, &str, &str)] = &[
     (
         "Open diff",
         "Enter",
-        "Inspect selected file; Enter on a header toggles expansion.",
+        "Open/refresh a read-only filename (diff) tab; retain other tabs. Enter on a header toggles expansion.",
     ),
     (
         "Commit",
         "Ctrl+Enter",
-        "Commit staged changes only while the message composer is focused.",
+        "Commit staged changes from the composer; with none staged, ask to save repository buffers, stage all and commit. Cancel is the default.",
     ),
     (
         "Message newline",
         "Enter",
         "Insert a newline in the commit message.",
+    ),
+    (
+        "Message editing",
+        "Arrows / Home / End / Shift+arrows / Ctrl+A/C/X/V/Z/Y",
+        "Edit Unicode text with visual-row navigation, selection, clipboard and undo/redo. Soft-wrap and grow the box, then scroll.",
     ),
     (
         "Refresh status",
@@ -163,6 +168,7 @@ pub enum Operation {
     Unstage(Vec<PathBuf>),
     Diff(PathBuf, bool),
     Commit(String),
+    StageAndCommit(PathBuf, String),
     Switch(String),
     Create(String),
     Fetch,
@@ -180,6 +186,7 @@ impl Operation {
             Self::Unstage(_) => "Unstaging",
             Self::Diff(..) => "Loading diff",
             Self::Commit(_) => "Committing",
+            Self::StageAndCommit(..) => "Staging all and committing",
             Self::Switch(_) | Self::Create(_) => "Switching branch",
             Self::Fetch => "Fetching",
             Self::Pull => "Pulling",
@@ -190,7 +197,12 @@ impl Operation {
     pub fn changes_worktree(&self) -> bool {
         matches!(
             self,
-            Self::Switch(_) | Self::Create(_) | Self::Pull | Self::Sync | Self::Commit(_)
+            Self::Switch(_)
+                | Self::Create(_)
+                | Self::Pull
+                | Self::Sync
+                | Self::Commit(_)
+                | Self::StageAndCommit(..)
         )
     }
     pub fn mutates(&self) -> bool {
@@ -223,6 +235,8 @@ pub enum MenuAction {
     Publish(String),
     PublishMenu,
     DiffView(crate::git_diff::View),
+    SaveStageCommit(PathBuf, String),
+    Cancel,
 }
 
 pub struct Menu {
@@ -277,6 +291,7 @@ pub struct State {
     pub tab_areas: [Rect; 2],
     pub row_areas: Vec<(Rect, usize, Rect)>,
     pub composer_area: Rect,
+    pub composer_scroll: usize,
     pub commit_area: Rect,
     pub control_areas: Vec<Rect>,
     pub hovered_control: Option<usize>,
@@ -311,6 +326,7 @@ impl Default for State {
             tab_areas: [Rect::default(); 2],
             row_areas: Vec::new(),
             composer_area: Rect::default(),
+            composer_scroll: 0,
             commit_area: Rect::default(),
             control_areas: Vec::new(),
             hovered_control: None,
@@ -916,6 +932,31 @@ fn execute(launch: &Path, operation: &Operation) -> Result<Option<Diff>> {
             }
             command(root, &["commit".into(), "-m".into(), message.into()])?;
         }
+        Operation::StageAndCommit(expected_root, message) => {
+            if root != expected_root {
+                bail!("Repository changed; retry the commit");
+            }
+            if current.changes.iter().any(|c| c.conflict) {
+                bail!("Resolve conflicts before staging and committing");
+            }
+            if current.changes.iter().any(Change::staged) {
+                bail!("Staged changes appeared since confirmation; review them and retry");
+            }
+            let paths: Vec<PathBuf> = current
+                .changes
+                .iter()
+                .flat_map(|change| {
+                    std::iter::once(change.path.clone()).chain(change.original.clone())
+                })
+                .collect();
+            if paths.is_empty() {
+                bail!("No changes to stage and commit");
+            }
+            paths_command(root, &["add", "-A"], &paths)?;
+            // Recheck staging/conflicts before committing. On failure, retain the
+            // message and staged files; never roll back users' saves or index.
+            execute(root, &Operation::Commit(message.clone()))?;
+        }
         Operation::Switch(branch) => {
             run(root, &["switch", "--", branch])?;
         }
@@ -1145,17 +1186,17 @@ impl App {
         }
         match outcome.result {
             Ok(Some(diff)) => {
-                self.git.diff = Some(diff);
-                self.focus = Focus::Editor;
+                let staged = matches!(outcome.operation, Operation::Diff(_, true));
+                self.open_diff_tab(diff, staged);
             }
             Ok(None) => {
-                if let Operation::Commit(message) = &outcome.operation
+                if let Operation::Commit(message) | Operation::StageAndCommit(_, message) =
+                    &outcome.operation
                     && self.git.message.text == *message
                 {
                     self.git.message = Document::default();
                 }
                 if outcome.operation.mutates() {
-                    self.git.diff = None;
                     self.notify(
                         Level::Success,
                         format!("{} complete", outcome.operation.label()),
@@ -1167,7 +1208,6 @@ impl App {
             }
         }
         if outcome.operation.changes_worktree() {
-            self.git.diff = None;
             self.reconcile_git_files(outcome.files);
         }
         if let Some(operation) = self.git.queued.take() {
@@ -1285,9 +1325,11 @@ impl App {
         !self.git.message.text.trim().is_empty()
             && (self.git.job.is_none() || matches!(self.git.running, Some(Operation::Refresh)))
             && self.git.queued.is_none()
-            && self.git.snapshot.as_ref().is_some_and(|s| {
-                s.changes.iter().any(Change::staged) && !s.changes.iter().any(|c| c.conflict)
-            })
+            && self
+                .git
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| !s.changes.iter().any(|c| c.conflict))
     }
 
     pub fn git_commit(&mut self) {
@@ -1297,8 +1339,81 @@ impl App {
                 "Enter a message and stage changes; resolve conflicts before committing",
             );
         } else {
-            self.start_git(Operation::Commit(self.git.message.text.clone()));
+            let snapshot = self.git.snapshot.as_ref().unwrap();
+            if snapshot.changes.iter().any(Change::staged) {
+                self.start_git(Operation::Commit(self.git.message.text.clone()));
+            } else {
+                let root = snapshot.root.clone();
+                let message = self.git.message.text.clone();
+                self.set_git_menu(
+                    "No staged changes · Save & stage all?",
+                    vec![
+                        ("Cancel".into(), MenuAction::Cancel),
+                        (
+                            "Save open repository files, stage all & commit".into(),
+                            MenuAction::SaveStageCommit(root, message),
+                        ),
+                    ],
+                    false,
+                );
+            }
         }
+    }
+
+    fn git_save_stage_commit(&mut self, root: PathBuf, message: String) {
+        if !self.git_commit_enabled() || self.git.snapshot.as_ref().is_none_or(|s| s.root != root) {
+            self.notify(Level::Warning, "Git state changed; retry the commit");
+            return;
+        }
+        self.save_active_tab();
+        if self.busy()
+            || self
+                .tabs
+                .iter()
+                .any(|tab| tab.review.is_some() || tab.proposal.is_some())
+        {
+            self.notify(
+                Level::Warning,
+                "Finish agent work and edit review before saving and staging",
+            );
+            return;
+        }
+        // Preflight every dirty tab before saving any. Never silently save an
+        // unnamed or outside-repository buffer, or overwrite external changes.
+        if self.tabs.iter().any(|tab| {
+            tab.document.unsaved_changes()
+                && tab
+                    .document
+                    .path
+                    .as_ref()
+                    .is_none_or(|path| !path.starts_with(&root))
+        }) {
+            self.notify(
+                Level::Warning,
+                "Save unnamed or outside-repository buffers separately first",
+            );
+            return;
+        }
+        for index in 0..self.tabs.len() {
+            if self.tabs[index].diff_key.is_some() || !self.tabs[index].document.unsaved_changes() {
+                continue;
+            }
+            let result = if index == self.active_tab {
+                self.document.save(None)
+            } else {
+                self.tabs[index].document.save(None)
+            };
+            if let Err(error) = result {
+                self.notify(
+                    Level::Error,
+                    format!("Save failed; nothing staged or committed: {error:#}"),
+                );
+                self.save_active_tab();
+                return;
+            }
+        }
+        self.save_active_tab();
+        self.start_git(Operation::StageAndCommit(root, message));
     }
 
     pub fn sidebar_key(&mut self, key: KeyEvent) {
@@ -1368,7 +1483,36 @@ impl App {
                 self.git_commit();
                 return;
             }
-            edit_input(&mut self.git.message, key, &mut self.clipboard);
+            if matches!(
+                key.code,
+                KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End
+            ) && !key.modifiers.contains(KeyModifiers::CONTROL)
+            {
+                let rows = crate::app::composer_rows(
+                    &self.git.message.text,
+                    usize::from(self.git.composer_area.width).max(1),
+                );
+                let (row, column) = message_cursor(&self.git.message, &rows);
+                let target = match key.code {
+                    KeyCode::Up => crate::app::composer_position_at_display(
+                        &self.git.message.text,
+                        rows[row.saturating_sub(1)],
+                        column,
+                    ),
+                    KeyCode::Down => crate::app::composer_position_at_display(
+                        &self.git.message.text,
+                        rows[(row + 1).min(rows.len() - 1)],
+                        column,
+                    ),
+                    KeyCode::Home => rows[row].start,
+                    _ => rows[row].end,
+                };
+                self.git
+                    .message
+                    .move_to(target, key.modifiers.contains(KeyModifiers::SHIFT));
+            } else {
+                edit_input(&mut self.git.message, key, &mut self.clipboard);
+            }
             return;
         }
         if self.git.snapshot.is_none() {
@@ -1629,6 +1773,10 @@ impl App {
             Some(MenuAction::StageAll) => self.git_stage(false, true),
             Some(MenuAction::UnstageAll) => self.git_stage(true, true),
             Some(MenuAction::Commit) => self.git_commit(),
+            Some(MenuAction::SaveStageCommit(root, message)) => {
+                self.git_save_stage_commit(root, message)
+            }
+            Some(MenuAction::Cancel) => {}
             Some(MenuAction::Fetch) => self.start_git(Operation::Fetch),
             Some(MenuAction::Pull) => self.start_git(Operation::Pull),
             Some(MenuAction::Push) => self.git_control(2),
@@ -1654,7 +1802,6 @@ impl App {
                 {
                     let path = snapshot.root.join(&snapshot.changes[*index].path);
                     if path.is_file() {
-                        self.git.diff = None;
                         self.request(crate::app::Pending::Open(path));
                     } else {
                         self.notify(Level::Warning, "File was deleted or is not a regular file");
@@ -1810,15 +1957,15 @@ impl App {
         if click && self.git.composer_area.contains(point) {
             self.git.area = Area::Composer;
             let message = &mut self.git.message;
-            let (row, _) = message.line_column();
-            let start =
-                row.saturating_sub(usize::from(self.git.composer_area.height.saturating_sub(1)));
-            let horizontal = message
-                .display_column()
-                .saturating_sub(usize::from(self.git.composer_area.width.saturating_sub(1)));
-            let position = message.position_at_display(
-                start + usize::from(event.row - self.git.composer_area.y),
-                horizontal + usize::from(event.column - self.git.composer_area.x),
+            let rows =
+                crate::app::composer_rows(&message.text, usize::from(self.git.composer_area.width));
+            let row = (self.git.composer_scroll
+                + usize::from(event.row - self.git.composer_area.y))
+            .min(rows.len() - 1);
+            let position = crate::app::composer_position_at_display(
+                &message.text,
+                rows[row],
+                usize::from(event.column - self.git.composer_area.x),
             );
             message.move_to(position, event.modifiers.contains(KeyModifiers::SHIFT));
             return;
@@ -1939,7 +2086,7 @@ impl App {
         diff.prepare(self.git.diff_view, usize::from(self.editor_area.width));
         match key.code {
             KeyCode::Esc => {
-                self.git.diff = None;
+                self.close_tab_now(self.active_tab);
                 self.focus = Focus::Files;
                 self.git.area = Area::List;
             }
@@ -1954,7 +2101,6 @@ impl App {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let path = diff.path.clone();
                 if path.is_file() {
-                    self.git.diff = None;
                     self.request(crate::app::Pending::Open(path));
                 } else {
                     self.notify(
@@ -1966,6 +2112,20 @@ impl App {
             _ => {}
         }
     }
+}
+
+pub(crate) fn message_cursor(
+    message: &Document,
+    rows: &[crate::app::ComposerRow],
+) -> (usize, usize) {
+    let row = rows
+        .iter()
+        .rposition(|row| row.start <= message.cursor)
+        .unwrap_or(0);
+    let column = crate::app::composer_display_width(
+        &message.text[rows[row].start..message.cursor.min(rows[row].end)],
+    );
+    (row, column)
 }
 
 fn edit_input(document: &mut Document, key: KeyEvent, clipboard: &mut String) {
@@ -2028,6 +2188,234 @@ pub(crate) fn insert_message(document: &mut Document, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diff_tabs_keep_snapshots_scroll_and_editable_buffers_separate() {
+        let dir = repo();
+        let path = dir.path().join("first.md");
+        std::fs::write(&path, "saved\n").unwrap();
+        std::fs::write(dir.path().join("second.md"), "second\n").unwrap();
+        let mut app = app(dir.path(), Some(&path));
+        app.document.insert("unsaved ");
+        let editable_id = app.tabs[0].id;
+        app.start_git(Operation::Diff("first.md".into(), false));
+        finish(&mut app);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(crate::app::tab_title_for_mouse(&app.tabs[1]).contains("first.md (diff)"));
+        let first_id = app.tabs[1].id;
+        app.git
+            .diff
+            .as_mut()
+            .unwrap()
+            .prepare(crate::git_diff::View::Inline, 80);
+        app.git.diff.as_mut().unwrap().scroll = 1;
+        app.start_git(Operation::Diff("second.md".into(), false));
+        finish(&mut app);
+        assert_eq!(app.tabs.len(), 3);
+        app.activate_tab(1);
+        assert_eq!(app.git.diff.as_ref().unwrap().path, path);
+        assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "saved\n");
+        assert_eq!(app.git.diff.as_ref().unwrap().scroll, 1);
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(app.save_prompt.is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved\n");
+        app.activate_tab(0);
+        assert_eq!(app.tabs[0].id, editable_id);
+        assert!(app.git.diff.is_none());
+        assert_eq!(app.document.text, "unsaved saved\n");
+        assert!(app.document.unsaved_changes());
+        app.activate_tab(1);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.active_tab, 0);
+        assert_eq!(app.tabs[1].id, first_id);
+        assert!(app.tabs[1].diff.is_some());
+        assert_eq!(app.tabs.len(), 3);
+        app.start_git(Operation::Diff("first.md".into(), false));
+        finish(&mut app);
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.active_tab, 1);
+        app.close_tab_now(2);
+        assert!(app.git.diff.is_some());
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.git.diff.is_none());
+        assert_eq!(app.document.text, "unsaved saved\n");
+    }
+
+    #[test]
+    fn commit_without_staging_requires_confirmation_and_saves_all_repo_buffers() {
+        let dir = repo();
+        let path = dir.path().join("first.md");
+        let second = dir.path().join("second.md");
+        std::fs::write(&path, "base\n").unwrap();
+        std::fs::write(&second, "base\n").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-m", "base"]);
+        let mut app = app(dir.path(), Some(&path));
+        app.document.insert("first ");
+        app.request(crate::app::Pending::Open(second.clone()));
+        // Opening while dirty uses the existing discard/save confirmation; keep
+        // the first buffer unchanged in memory and open a second editable tab.
+        app.pending = None;
+        app.add_tab();
+        app.request(crate::app::Pending::Open(second.clone()));
+        app.document.insert("second ");
+        app.git.message.insert("save and stage\n\nbody");
+        app.git_commit();
+        assert!(app.git.menu.is_some() && app.git.job.is_none());
+        app.git_menu_choose(0); // Cancel is the safe default.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "base\n");
+        assert!(text(dir.path(), &["diff", "--cached"]).unwrap().is_empty());
+        app.git_commit();
+        app.git_menu_choose(1);
+        finish(&mut app);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first base\n");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "second base\n");
+        assert_eq!(
+            text(dir.path(), &["show", "HEAD:first.md"]).unwrap(),
+            "first base"
+        );
+        assert_eq!(
+            text(dir.path(), &["show", "HEAD:second.md"]).unwrap(),
+            "second base"
+        );
+        assert!(app.git.message.text.is_empty());
+        assert!(
+            text(dir.path(), &["status", "--porcelain"])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn save_stage_confirmation_stops_on_external_changes_and_preserves_message() {
+        let dir = repo();
+        let path = dir.path().join("note");
+        std::fs::write(&path, "base").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-m", "base"]);
+        let mut app = app(dir.path(), Some(&path));
+        app.document.insert("local ");
+        app.git.message.insert("message");
+        app.git_commit();
+        std::fs::write(&path, "external").unwrap();
+        app.git_menu_choose(1);
+        assert!(app.git.job.is_none());
+        assert_eq!(app.document.text, "local base");
+        assert_eq!(app.git.message.text, "message");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
+        assert!(text(dir.path(), &["diff", "--cached"]).unwrap().is_empty());
+        assert_eq!(
+            text(dir.path(), &["log", "-1", "--format=%s"]).unwrap(),
+            "base"
+        );
+    }
+
+    #[test]
+    fn staged_commit_does_not_offer_or_stage_unstaged_files() {
+        let dir = repo();
+        std::fs::write(dir.path().join("staged"), "staged").unwrap();
+        std::fs::write(dir.path().join("unstaged"), "unstaged").unwrap();
+        git(dir.path(), &["add", "staged"]);
+        let mut app = app(dir.path(), None);
+        app.git.message.insert("only staged");
+        app.git_commit();
+        assert!(app.git.menu.is_none());
+        finish(&mut app);
+        assert_eq!(
+            text(dir.path(), &["ls-tree", "--name-only", "HEAD"]).unwrap(),
+            "staged"
+        );
+        assert!(
+            text(dir.path(), &["status", "--porcelain"])
+                .unwrap()
+                .contains("unstaged")
+        );
+    }
+
+    #[test]
+    fn confirmed_stage_and_commit_failure_retains_staged_changes_and_draft() {
+        let dir = repo();
+        std::fs::write(dir.path().join("note"), "new").unwrap();
+        let hooks = dir.path().join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                hooks.join("pre-commit"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        git(
+            dir.path(),
+            &["config", "core.hooksPath", hooks.to_str().unwrap()],
+        );
+        let mut app = app(dir.path(), None);
+        app.git.message.insert("retain me");
+        app.git_commit();
+        app.git_menu_choose(1);
+        finish(&mut app);
+        assert_eq!(app.git.message.text, "retain me");
+        assert!(
+            text(dir.path(), &["diff", "--cached"])
+                .unwrap()
+                .contains("+new")
+        );
+    }
+    #[test]
+    fn staged_and_unstaged_tabs_remain_distinct_and_reopening_refreshes_one_only() {
+        let dir = repo();
+        let path = dir.path().join("note");
+        std::fs::write(&path, "head").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-m", "base"]);
+        std::fs::write(&path, "index").unwrap();
+        git(dir.path(), &["add", "."]);
+        std::fs::write(&path, "disk").unwrap();
+        let mut app = app(dir.path(), None);
+        app.start_git(Operation::Diff("note".into(), true));
+        finish(&mut app);
+        let staged_id = app.tabs[1].id;
+        app.start_git(Operation::Diff("note".into(), false));
+        finish(&mut app);
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "disk");
+        app.activate_tab(1);
+        assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "index");
+        std::fs::write(&path, "later disk").unwrap();
+        app.start_git(Operation::Diff("note".into(), false));
+        finish(&mut app);
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "later disk");
+        app.activate_tab(1);
+        assert_eq!(app.tabs[1].id, staged_id);
+        assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "index");
+        app.request_close_tab(1);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.git.diff.as_ref().unwrap().new.concat(), "later disk");
+    }
+
+    #[test]
+    fn stage_all_confirmation_does_not_include_newly_staged_changes_without_review() {
+        let dir = repo();
+        std::fs::write(dir.path().join("one"), "one").unwrap();
+        std::fs::write(dir.path().join("two"), "two").unwrap();
+        let mut app = app(dir.path(), None);
+        app.git.message.insert("draft");
+        app.git_commit();
+        git(dir.path(), &["add", "one"]);
+        app.git_menu_choose(1);
+        finish(&mut app);
+        assert_eq!(app.git.message.text, "draft");
+        assert_eq!(
+            text(dir.path(), &["diff", "--cached", "--name-only"]).unwrap(),
+            "one"
+        );
+        assert!(snapshot(dir.path()).unwrap().unborn);
+    }
+
     fn git(root: &Path, args: &[&str]) {
         run(root, args).unwrap();
     }
@@ -2100,6 +2488,9 @@ mod tests {
                 keys.contains("Ctrl+Shift+G")
                     && keys.contains("Sidebar focus area")
                     && keys.contains("Refresh status")
+                    && keys.contains("filename (diff)")
+                    && keys.contains("Cancel is the default")
+                    && keys.contains("visual-row navigation")
             );
         }
     }

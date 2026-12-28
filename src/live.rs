@@ -236,6 +236,9 @@ impl App {
     }
 
     pub fn start_live(&mut self, prompt: &str, compact: bool) -> Result<()> {
+        if self.git.diff.is_some() {
+            bail!("Diff tabs are read-only; open the editable file before starting an agent");
+        }
         if self.file_job.is_some() {
             bail!("Wait for the file operation to finish");
         }

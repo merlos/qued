@@ -121,6 +121,9 @@ entering the UI. `qued --help` shows CLI options.
   label switches views; **`n` / `p`** jumps between changes.
   Unchanged lines keep syntax colors, including Markdown source and code fences;
   added/deleted lines retain their diff colors and word highlights.
+  Each file/version opens a persistent **`filename (diff)`** tab. The commit
+  composer wraps and grows with text; committing with nothing staged asks for
+  confirmation to **save open repository files, stage all, and commit**.
 - Expand folders inline with **Right**, collapse/select parent with **Left**, and
   open files with **Enter** or double-click. Select multiple entries with
   **Shift+arrows**, **Ctrl+Space**, **Ctrl+click**, or **Shift+click**.

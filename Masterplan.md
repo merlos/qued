@@ -135,6 +135,17 @@ tokens take precedence. Theme colors are resolved at draw time without reparsing
 Only unchanged lines receive syntax styles; diff foregrounds/word highlights stay
 dominant on changed lines, and Raw/fallback views remain untouched.
 
+Diff previews are now in-run read-only tabs keyed by repository file and staged/
+unstaged version. The active snapshot lives in Git state; switching transfers it
+to/from the owning tab without cloning complete versions. Editable buffers remain
+separate. Git mutation does not rewrite old snapshots; reopening refreshes a tab.
+Commit attempts with no staged changes offer explicit, cancel-default save/stage-all
+confirmation. Approved saves use each buffer's disk guards; a serialized worker
+rechecks repository/conflict/index state, stages current changes, then commits.
+Failures retain the draft and completed saves/staging. The commit composer shares
+source-preserving visual wrapping and Unicode mouse mapping with chat, grows within
+a sidebar bound, and scrolls at the bound without inserting soft-wrap newlines.
+
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and

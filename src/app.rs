@@ -128,9 +128,12 @@ pub enum Pending {
 }
 
 pub(crate) fn tab_title_for_mouse(tab: &Tab) -> String {
-    let name = tab
-        .document
-        .path
+    let path = tab
+        .diff_key
+        .as_ref()
+        .map(|(path, _)| path)
+        .or(tab.document.path.as_ref());
+    let name = path
         .as_ref()
         .and_then(|path| path.file_name())
         .and_then(|name| name.to_str())
@@ -145,7 +148,12 @@ pub(crate) fn tab_title_for_mouse(tab: &Tab) -> String {
     } else {
         ""
     };
-    let suffix = format!("{marker} ○ × ");
+    let kind = if tab.diff_key.is_some() {
+        " (diff)"
+    } else {
+        ""
+    };
+    let suffix = format!("{kind}{marker} ○ × ");
     let limit = 32 - display_width(&suffix) - 1;
     let mut shortened = String::new();
     for grapheme in name.graphemes(true) {
@@ -158,6 +166,9 @@ pub(crate) fn tab_title_for_mouse(tab: &Tab) -> String {
 }
 
 pub struct Tab {
+    /// The active diff lives in Git state; inactive tabs own their snapshot here.
+    pub diff: Option<crate::git_diff::Diff>,
+    pub diff_key: Option<(PathBuf, bool)>,
     pub syntax: crate::syntax::Cache,
     pub id: uuid::Uuid,
     pub bot_outcome: crate::live::BotOutcome,
@@ -173,6 +184,8 @@ pub struct Tab {
 impl Tab {
     fn new(document: Document) -> Self {
         Self {
+            diff: None,
+            diff_key: None,
             syntax: crate::syntax::Cache::default(),
             id: uuid::Uuid::new_v4(),
             bot_outcome: crate::live::BotOutcome::Idle,
@@ -444,14 +457,15 @@ impl App {
     }
 
     fn restore_tab(&mut self, index: usize) {
-        self.git.diff = None;
         if index >= self.tabs.len() || index == self.active_tab {
             return;
         }
+        self.tabs[self.active_tab].diff = self.git.diff.take();
         self.save_active_tab();
         self.acknowledge_active_bot_completion();
         self.previous_tab = Some(self.active_tab);
         self.active_tab = index;
+        self.git.diff = self.tabs[index].diff.take();
         if let Some(tab) = self.tabs.get(index) {
             self.document = tab.document.clone();
             self.proposal = tab.proposal.clone();
@@ -490,9 +504,6 @@ impl App {
     }
 
     pub fn activate_tab(&mut self, index: usize) {
-        if index < self.tabs.len() {
-            self.git.diff = None;
-        }
         if index < self.tabs.len() && index != self.active_tab {
             self.restore_tab(index);
         }
@@ -504,6 +515,7 @@ impl App {
         }
         self.save_active_tab();
         if self.tabs.len() == 1 {
+            self.git.diff = None;
             self.tabs[0] = Tab::new(Document::default());
             self.document = Document::default();
             self.proposal = None;
@@ -518,6 +530,7 @@ impl App {
         }
 
         if index == self.active_tab {
+            self.git.diff = None;
             self.tabs.remove(index);
             let next = if index < self.tabs.len() {
                 index
@@ -525,6 +538,7 @@ impl App {
                 index - 1
             };
             self.active_tab = next;
+            self.git.diff = self.tabs[next].diff.take();
             self.previous_tab = Some(next);
             if let Some(tab) = self.tabs.get(next) {
                 self.document = tab.document.clone();
@@ -563,7 +577,7 @@ impl App {
     }
 
     pub fn add_tab(&mut self) {
-        self.git.diff = None;
+        self.tabs[self.active_tab].diff = self.git.diff.take();
         self.save_active_tab();
         self.acknowledge_active_bot_completion();
         self.previous_tab = Some(self.active_tab);
@@ -576,6 +590,24 @@ impl App {
         self.editor_scroll = 0;
         self.editor_horizontal = 0;
         self.follow_editor = true;
+        self.focus = Focus::Editor;
+    }
+
+    pub(crate) fn open_diff_tab(&mut self, diff: crate::git_diff::Diff, staged: bool) {
+        let key = (diff.path.clone(), staged);
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.diff_key.as_ref() == Some(&key))
+        {
+            self.activate_tab(index);
+            // Reopening refreshes the immutable snapshot; other tabs are untouched.
+            self.git.diff = Some(diff);
+        } else {
+            self.add_tab();
+            self.tabs[self.active_tab].diff_key = Some(key);
+            self.git.diff = Some(diff);
+        }
         self.focus = Focus::Editor;
     }
 
@@ -2935,6 +2967,13 @@ impl App {
     }
 
     fn save(&mut self, path: Option<&Path>) {
+        if self.git.diff.is_some() {
+            self.notify(
+                Level::Warning,
+                "Diff tabs are read-only; Enter opens the editable file",
+            );
+            return;
+        }
         if let Err(e) = self.request_save(path) {
             self.notify(Level::Error, format!("{e:#}"));
         }
@@ -3413,11 +3452,13 @@ impl App {
                         .map(|path| path.to_string_lossy().to_string());
                     if let Some(identity) = identity
                         && let Some(index) = self.tabs.iter().position(|tab| {
-                            tab.document
-                                .path
-                                .as_ref()
-                                .and_then(|path| absolute(path).ok())
-                                .is_some_and(|tab_path| tab_path.to_string_lossy() == identity)
+                            tab.diff_key.is_none()
+                                && tab
+                                    .document
+                                    .path
+                                    .as_ref()
+                                    .and_then(|path| absolute(path).ok())
+                                    .is_some_and(|tab_path| tab_path.to_string_lossy() == identity)
                         })
                     {
                         self.restore_tab(index);
@@ -3426,6 +3467,7 @@ impl App {
                         return;
                     }
                     self.acknowledge_active_bot_completion();
+                    self.tabs[self.active_tab].diff = self.git.diff.take();
                     self.previous_tab = Some(self.active_tab);
                     self.tabs.push(Tab::new(d.clone()));
                     self.active_tab = self.tabs.len() - 1;
@@ -3453,6 +3495,7 @@ impl App {
                     .and_then(Document::from_recovery);
                 match result {
                     Ok(d) => {
+                        self.tabs[self.active_tab].diff = self.git.diff.take();
                         self.save_active_tab();
                         self.acknowledge_active_bot_completion();
                         self.previous_tab = Some(self.active_tab);
@@ -4113,7 +4156,7 @@ pub(crate) fn composer_display_width(text: &str) -> usize {
     })
 }
 
-fn composer_position_at_display(text: &str, row: ComposerRow, target: usize) -> usize {
+pub(crate) fn composer_position_at_display(text: &str, row: ComposerRow, target: usize) -> usize {
     use unicode_segmentation::UnicodeSegmentation;
 
     let mut column = 0;

@@ -73,6 +73,17 @@ offsets (including Unicode/CRLF). Added/deleted colors and word emphasis retain
 precedence; Raw, unknown languages, and fallback summaries remain unchanged.
 Theme changes reuse tokens without reparsing or modifying documents.
 
+### Git diff tabs and commit composer
+
+Implemented: independent read-only `filename (diff)` tabs with retained snapshots/
+scroll across tab switches, separate staged/unstaged identities, refreshed snapshots
+on reopen, editable-file activation without closing previews, and normal tab close.
+Commit attempts with no staged changes ask for cancel-default save/stage-all consent;
+approved saves preserve disk guards, followed by bounded serialized staging and
+commit with repository/conflict/index revalidation and failure/draft retention.
+Commit text soft-wraps, grows to a sidebar bound, then scrolls; keyboard navigation,
+selection and mouse mapping use Unicode-safe visual rows without changing message text.
+
 ## Command semantics
 
 The command registry in `src/app.rs` drives help and completion. Paths are resolved

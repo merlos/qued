@@ -28,6 +28,11 @@ library. Never imply mock responses are live AI or every provider is account-tes
   Cache syntax for each complete Before/After version with exact line-start bytes;
   only unchanged lines use syntax styles. Diff colors/word highlights take precedence,
   and theme changes reuse metadata without reparsing or document mutation.
+  Diff tabs have separate file/staged identities and immutable snapshots; transfer
+  the active model through Git state on tab switches, never into editable buffers.
+  Commit save/stage-all requires explicit cancel-default confirmation when nothing
+  is staged, guarded buffer saves, and worker-side repository/conflict/index checks.
+  Commit composer wrapping/navigation/mouse mapping must share source byte rows.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.
