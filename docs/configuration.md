@@ -33,6 +33,8 @@ saved immediately and restored on the next launch; a removed custom agent falls
 back to Planner. A pristine environment starts with Planner in Agent mode. After
 the user selects a mode, that saved selection is restored as before. Other agents
 without a saved mode default to read-only Chat mode.
+Remembered interface state—agent, per-agent mode, model, sidebar visibility/width, and expanded folders—is stored separately in `ui-state.json` under the platform state directory (`$XDG_STATE_HOME/qued` or `~/.local/state/qued` on Linux). This is independent of conversation persistence and conversation files. `config.yaml` values remain startup defaults.
+
 Live Agent mode automatically applies and saves completed edits before Keep/Undo
 review, including existing unsaved text. There is no approval-before-save option.
 Unnamed documents use private temporary backing with normalized cross-platform path
@@ -120,6 +122,9 @@ chat-specific custom binding maps are not implemented.
 | Action | Keybinding | Description |
 |---|---|---|
 | Switch pane | Tab | Switch between editor and chat. |
+| Toggle file sidebar | Ctrl+\\ | Show/hide the launch-directory file tree. |
+| Show and focus file sidebar | Ctrl+Shift+E | Reveal the launch-directory file tree. |
+| Parent folder in sidebar | Left or Backspace | Return to the parent folder, up to the launch directory. |
 | Cycle agent/mode | Shift+Tab | Visit every loaded agent/mode pair. |
 | Cycle current mode | Ctrl+G | Cycle only the current agent's modes. |
 | Save | Ctrl+S | Save the active document. |

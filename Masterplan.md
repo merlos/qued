@@ -86,11 +86,15 @@ open/save safeguards, newline preservation, and command-based search/replace.
 Remaining: OS clipboard, parser-based highlighting, wrapping/indent controls,
 large-file performance, broader filesystem metadata preservation and live change notices.
 
-### 3. Navigation/customization — basic implementation complete
+### 3. Navigation/customization — sidebar implementation complete
 
 Explorer, workspace commands, two themes, two editing profiles, custom editor
-bindings, and cheatsheet. Remaining: custom theme files, key-sequence support,
-comprehensive key validation, hot reload, and richer configuration merging.
+bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
+with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and
+folder navigation. Agent, per-agent mode, model, sidebar visibility and width are
+remembered in private versioned UI state; YAML remains configuration/default state.
+Remaining: custom theme files, key-sequence support, comprehensive key validation,
+hot reload, richer configuration merging, lazy tree expansion and nested-repo refresh.
 
 Shift+Tab rotates the loaded agent list crossed with the central `AgentMode::ALL`
 order, visiting every mode before advancing agents. Custom agents join automatically;

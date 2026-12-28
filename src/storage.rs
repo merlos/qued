@@ -33,6 +33,22 @@ struct GrantsFile {
     grants: Vec<Grant>,
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct UiState {
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub last_agent: Option<String>,
+    #[serde(default)]
+    pub agent_modes: std::collections::BTreeMap<String, crate::config::AgentMode>,
+    #[serde(default)]
+    pub last_model: Option<String>,
+    #[serde(default)]
+    pub sidebar_visible: Option<bool>,
+    #[serde(default)]
+    pub sidebar_width: Option<u16>,
+}
+
 pub struct Store {
     pub root: PathBuf,
     instance: String,
@@ -171,6 +187,22 @@ impl Store {
             bail!("Unsupported permission version");
         }
         Ok(record.grants)
+    }
+    pub fn ui_state(&self) -> Result<UiState> {
+        let path = self.root.join("ui-state.json");
+        if !path.exists() {
+            return Ok(UiState::default());
+        }
+        let record: UiState = read_json(&path)?;
+        if record.schema_version != 1 {
+            bail!("Unsupported UI state version");
+        }
+        Ok(record)
+    }
+    pub fn save_ui_state(&self, state: &UiState) -> Result<()> {
+        let mut record = state.clone();
+        record.schema_version = 1;
+        write_json(&self.root.join("ui-state.json"), &record)
     }
     pub fn save_grants(&self, grants: &[Grant]) -> Result<()> {
         write_json(

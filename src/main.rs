@@ -85,7 +85,9 @@ fn main() -> Result<()> {
             None
         }
     };
+    app.restore_ui_state(store.as_ref());
     app.enable_live(runtime.handle().clone(), store);
+    app.refresh_git_status();
     enable_raw_mode().context("Cannot enable terminal raw mode")?;
     let _guard = TerminalGuard;
     execute!(
