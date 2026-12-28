@@ -8,6 +8,24 @@ use qued::{
 use ratatui::{Terminal, backend::TestBackend};
 use std::time::{Duration, Instant};
 
+fn path_command(command: &str, path: &std::path::Path) -> String {
+    format!(
+        "{command} {}",
+        shlex::try_quote(path.to_str().unwrap()).unwrap()
+    )
+}
+
+#[test]
+fn path_commands_preserve_windows_separators_spaces_and_quotes() {
+    let path = std::path::Path::new(r"C:\Users\Test User\it's code\main.py");
+    for command in ["/open", "/save"] {
+        assert_eq!(
+            shlex::split(&path_command(command, path)).unwrap(),
+            [command, path.to_str().unwrap()]
+        );
+    }
+}
+
 fn colors(app: &mut App) {
     let syntax = &mut app.tabs[app.active_tab].syntax;
     let language = syntax.language(app.document.path.as_deref());
@@ -226,7 +244,7 @@ fn programming_files_and_unknown_files_do_not_receive_markdown_emphasis() {
 fn language_overrides_are_per_tab_and_do_not_change_documents() {
     let dir = tempfile::tempdir().unwrap();
     let rust = dir.path().join("main.rs");
-    let python = dir.path().join("main.py");
+    let python = dir.path().join("it's main.py");
     std::fs::write(&rust, "fn main() {}").unwrap();
     std::fs::write(&python, "def main():\n    return 42\n").unwrap();
     let mut app = editor_app(&rust);
@@ -234,7 +252,13 @@ fn language_overrides_are_per_tab_and_do_not_change_documents() {
     let rust_id = app.tabs[0].id;
     app.command("/language plain").unwrap();
     assert_eq!(app.tabs[0].syntax.language(Some(&rust)), None);
-    app.command(&format!("/open {}", python.display())).unwrap();
+    app.command(&path_command("/open", &python)).unwrap();
+    assert_eq!(app.active_tab, 1);
+    assert_eq!(
+        app.document.path.as_deref(),
+        Some(python.canonicalize().unwrap().as_path())
+    );
+    assert_eq!(app.document.text, "def main():\n    return 42\n");
     colors(&mut app);
     assert_eq!(
         app.tabs[app.active_tab].syntax.language(Some(&python)),
@@ -279,8 +303,9 @@ fn auto_detection_tracks_save_as_and_unnamed_documents_allow_overrides() {
     app.command("/language javascript").unwrap();
     colors(&mut app);
     app.command("/language auto").unwrap();
-    let path = dir.path().join("file.js");
-    app.command(&format!("/save {}", path.display())).unwrap();
+    let path = dir.path().join("it's file.js");
+    app.command(&path_command("/save", &path)).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "const n = 42;");
     colors(&mut app);
     assert_eq!(
         app.tabs[0].syntax.language(app.document.path.as_deref()),

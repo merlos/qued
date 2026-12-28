@@ -64,6 +64,8 @@ rule; closing another tab or reselecting the active tab does not acknowledge it.
 
 Terminal startup/edit/save/review/quit workflows and restoration are covered by
 Unix PTY smoke tests in addition to the document/application/rendering tests.
+Syntax integration tests quote command paths to preserve Windows separators,
+spaces, and apostrophes, and verify opened/saved content before awaiting colors.
 
 Git repository roots use canonical filesystem identity, matching open documents
 across Windows separator, verbatim-prefix, and short-name aliases. Dirty staging
