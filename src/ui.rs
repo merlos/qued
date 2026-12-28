@@ -13,7 +13,13 @@ use ratatui::{
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+const COLLAPSED_RAIL_WIDTH: u16 = 3;
+
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    app.files_toggle_area = Rect::default();
+    app.bot_toggle_area = Rect::default();
+    app.sidebar_area = Rect::default();
+    app.sidebar_divider_area = Rect::default();
     app.question_buttons.clear();
     app.question_input_rows.clear();
     app.review_buttons.clear();
@@ -25,8 +31,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         area,
     );
     if area.width < 30 || area.height < 10 {
+        app.tab_area = Rect::default();
         app.editor_area = Rect::default();
         app.chat_area = Rect::default();
+        app.composer_area = Rect::default();
+        app.chat_history_area = Rect::default();
+        app.chat_view_rows.clear();
+        app.composer_view_rows.clear();
         frame.render_widget(
             Paragraph::new(
                 wrapped(
@@ -53,62 +64,72 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             agent_picker(frame, app);
         } else if app.recovery_picker.is_some() {
             recovery_picker(frame, app);
+        } else if app.file_prompt.is_some() {
+            file_prompt(frame, app);
+        } else if app.file_menu.is_some() {
+            file_menu(frame, app);
         }
         return;
     }
-    let status = status_lines(app, area.width as usize);
+    // Files is outside the vertical layout so its tree/divider spans the terminal.
+    let files_width = if app.sidebar_visible {
+        app.sidebar_width.min((area.width / 3).max(10))
+    } else {
+        COLLAPSED_RAIL_WIDTH
+    };
+    let columns = Layout::horizontal([
+        Constraint::Length(files_width),
+        Constraint::Length(u16::from(app.sidebar_visible)),
+        Constraint::Min(1),
+    ])
+    .split(area);
+    if app.sidebar_visible {
+        app.sidebar_area = columns[0];
+        app.sidebar_divider_area = columns[1];
+        explorer(frame, app);
+    }
+    let shell = columns[2];
+    let body_width = shell.width.saturating_sub(if app.bot_visible {
+        0
+    } else {
+        COLLAPSED_RAIL_WIDTH
+    });
     let tab_height = if area.height >= 11 { 1 } else { 0 };
+    let status = displayed_status_lines(app, shell.width as usize, area.height);
     let rows = Layout::vertical([
         Constraint::Length(tab_height),
         Constraint::Min(1),
         Constraint::Length(status.len() as u16 + 1),
     ])
-    .split(area);
+    .split(shell);
     app.tab_area = Rect::new(rows[0].x, rows[0].y, rows[0].width, tab_height);
     tab_bar(frame, app);
-    let wide = rows[1].width >= 124;
-    let content = if app.sidebar_visible {
-        let sidebar_width = usize::from(app.sidebar_width)
-            .min(usize::from(rows[1].width.saturating_sub(60))) as u16;
-        let sidebar_width = sidebar_width.max(18);
-        Layout::horizontal([
-            Constraint::Length(sidebar_width),
-            Constraint::Length(1),
-            Constraint::Min(30),
-        ])
-        .split(rows[1])
-    } else {
-        Layout::horizontal([
-            Constraint::Length(0),
-            Constraint::Length(0),
-            Constraint::Min(30),
-        ])
-        .split(rows[1])
-    };
-
-    if app.sidebar_visible {
-        app.sidebar_area = content[0];
-        app.sidebar_divider_area = content[1];
-        explorer(frame, app);
-    }
-
-    let main_area = content[2];
+    let wide = area.width >= 124;
+    let main_area = Rect::new(rows[1].x, rows[1].y, body_width, rows[1].height);
     let panels = Layout::default()
-        .direction(if wide {
+        .direction(if wide || !app.bot_visible {
             Direction::Horizontal
         } else {
             Direction::Vertical
         })
-        .constraints(if wide {
-            vec![
-                Constraint::Length(82 + (main_area.width.saturating_sub(124)) * 2 / 3),
-                Constraint::Min(42),
-            ]
+        .constraints(if !app.bot_visible {
+            vec![Constraint::Min(1), Constraint::Length(0)]
+        } else if wide {
+            let editor_width = if main_area.width >= 124 {
+                82 + main_area.width.saturating_sub(124) * 2 / 3
+            } else {
+                (main_area.width * 2 / 3).min(main_area.width.saturating_sub(36))
+            };
+            vec![Constraint::Length(editor_width), Constraint::Min(1)]
         } else {
             vec![Constraint::Percentage(58), Constraint::Percentage(42)]
         })
         .split(main_area);
-    app.chat_area = panels[1];
+    app.chat_area = if app.bot_visible {
+        panels[1]
+    } else {
+        Rect::default()
+    };
     let editor_block = pane("", app.focus == Focus::Editor, app);
     app.editor_area = editor_block.inner(panels[0]);
     frame.render_widget(
@@ -116,7 +137,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         panels[0],
     );
     editor(frame, app);
-    chat(frame, app);
+    if app.bot_visible {
+        chat(frame, app);
+    } else {
+        app.composer_area = Rect::default();
+        app.chat_history_area = Rect::default();
+        app.chat_view_rows.clear();
+        app.composer_view_rows.clear();
+    }
     let level = match app.level {
         Level::Info => ("INFO", theme.muted),
         Level::Success => ("OK", theme.green),
@@ -146,16 +174,24 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         format!(" {}: {}", level.0, safe(&app.status))
     };
-    let mut status = status.into_iter().map(Line::from).collect::<Vec<_>>();
-    status.push(Line::styled(
+    let status = status.into_iter().map(Line::from).collect::<Vec<_>>();
+    let detail = Line::styled(
         detail,
         Style::default().fg(if app.proposal.is_some() || app.review.is_some() {
             theme.yellow
         } else {
             level.1
         }),
-    ));
-    frame.render_widget(Paragraph::new(status), rows[2]);
+    );
+    let footer = rows[2];
+    frame.render_widget(Paragraph::new(status), footer);
+    if footer.height > 0 {
+        frame.render_widget(
+            Paragraph::new(detail),
+            Rect::new(footer.x, footer.bottom() - 1, footer.width, 1),
+        );
+    }
+    sidebar_controls(frame, app, columns[0], rows[1]);
     if app.save_prompt.is_some() {
         save_prompt(frame, app);
     } else if app.pending.is_some() {
@@ -172,6 +208,93 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         agent_picker(frame, app);
     } else if app.recovery_picker.is_some() {
         recovery_picker(frame, app);
+    } else if app.file_prompt.is_some() {
+        file_prompt(frame, app);
+    } else if app.file_menu.is_some() {
+        file_menu(frame, app);
+    }
+}
+
+fn sidebar_controls(frame: &mut Frame, app: &mut App, files: Rect, body: Rect) {
+    let style = Style::default().fg(app.theme.accent).bg(app.theme.bg);
+    let files_arrow = Rect::new(
+        if app.sidebar_visible {
+            files.right() - 1
+        } else {
+            files.x + 1
+        },
+        files.y,
+        1,
+        1,
+    );
+    app.files_toggle_area = if app.sidebar_visible {
+        files_arrow
+    } else {
+        files
+    };
+    if !app.sidebar_visible {
+        frame.render_widget(Block::default().style(style), files);
+    }
+    frame.render_widget(
+        Paragraph::new(if app.sidebar_visible { "«" } else { "»" }).style(style),
+        files_arrow,
+    );
+    if app.bot_visible {
+        app.bot_toggle_area = Rect::new(app.chat_area.x, app.chat_area.y, 1, 1);
+        frame.render_widget(Paragraph::new("»").style(style), app.bot_toggle_area);
+    } else {
+        let rail = Rect::new(
+            body.right() - COLLAPSED_RAIL_WIDTH,
+            body.y,
+            COLLAPSED_RAIL_WIDTH,
+            body.height,
+        );
+        app.bot_toggle_area = rail;
+        frame.render_widget(Block::default().style(style), rail);
+        frame.render_widget(
+            Paragraph::new("«").style(style),
+            Rect::new(rail.x + 1, rail.y, 1, 1),
+        );
+        frame.render_widget(
+            Paragraph::new(bot_indicator(app, 1)),
+            Rect::new(rail.x + 1, rail.bottom() - 1, 1, 1),
+        );
+    }
+}
+
+fn bot_indicator(app: &App, width: u16) -> Line<'static> {
+    let (glyph, label, color) = bot_status(app, app.active_tab);
+    let label = if display_width(&format!("{glyph} {label}")) <= usize::from(width) {
+        format!(" {label}")
+    } else {
+        String::new()
+    };
+    Line::from(vec![
+        Span::styled(glyph, Style::default().fg(color)),
+        Span::styled(label, Style::default().fg(app.theme.muted)),
+    ])
+}
+
+fn bot_status(app: &App, index: usize) -> (&'static str, &'static str, Color) {
+    if let Some(activity) = app.tab_activity_label(index) {
+        (
+            SPINNER_FRAMES[app.animation_frame % SPINNER_FRAMES.len()],
+            activity,
+            if activity.starts_with("Waiting") {
+                app.theme.yellow
+            } else {
+                spinner_color(app.animation_frame)
+            },
+        )
+    } else {
+        use crate::live::BotOutcome;
+        match app.tabs[index].bot_outcome {
+            BotOutcome::Idle => ("○", "Idle", app.theme.muted),
+            BotOutcome::Done => ("✓", "Done", app.theme.green),
+            BotOutcome::MockDone => ("✓", "Done (mock)", app.theme.green),
+            BotOutcome::Error => ("!", "Error", app.theme.red),
+            BotOutcome::Cancelled => ("–", "Cancelled", app.theme.yellow),
+        }
     }
 }
 
@@ -194,6 +317,14 @@ fn file_size(bytes: usize) -> String {
     } else {
         format!("{:.2} GB", size / 1_000_000_000.0)
     }
+}
+
+fn displayed_status_lines(app: &App, width: usize, height: u16) -> Vec<String> {
+    let mut lines = status_lines(app, width);
+    // Keep a usable editor and prompt even at the minimum terminal size.
+    let tab_height = u16::from(height >= 11);
+    lines.truncate(usize::from(height.saturating_sub(tab_height + 9).max(1)));
+    lines
 }
 
 fn status_lines(app: &App, width: usize) -> Vec<String> {
@@ -234,22 +365,7 @@ fn status_lines(app: &App, width: usize) -> Vec<String> {
 }
 
 fn tab_title(_app: &App, tab: &crate::app::Tab) -> String {
-    let name = tab
-        .document
-        .path
-        .as_ref()
-        .and_then(|path| path.file_name())
-        .and_then(|name| name.to_str())
-        .unwrap_or("Untitled")
-        .replace(['\n', '\r'], " ");
-    let marker = if tab.document.dirty() {
-        " ●"
-    } else if tab.review.is_some() {
-        " ◇"
-    } else {
-        ""
-    };
-    format!(" {name}{marker} × ")
+    crate::app::tab_title_for_mouse(tab)
 }
 
 fn tab_bar(frame: &mut Frame, app: &mut App) {
@@ -261,24 +377,26 @@ fn tab_bar(frame: &mut Frame, app: &mut App) {
     let mut spans = Vec::<Span<'static>>::new();
     let mut x = area.x;
     for (index, tab) in app.tabs.iter().enumerate() {
-        let title = tab_title(app, tab);
+        let (glyph, _, color) = bot_status(app, index);
+        let title = tab_title(app, tab).replace(" ○ × ", &format!(" {glyph} × "));
         let width = unicode_width::UnicodeWidthStr::width(title.as_str()).min(32);
         let remaining = usize::from(area.width).saturating_sub(1);
         if remaining == 0 || usize::from(x.saturating_sub(area.x)) + width > remaining {
             break;
         }
         let active = index == app.active_tab;
-        spans.push(Span::styled(
-            title,
-            Style::default()
-                .fg(if active { theme.accent } else { theme.muted })
-                .bg(if active { theme.surface } else { theme.bg })
-                .add_modifier(if active {
-                    Modifier::BOLD
-                } else {
-                    Modifier::empty()
-                }),
-        ));
+        let style = Style::default()
+            .fg(if active { theme.accent } else { theme.muted })
+            .bg(if active { theme.surface } else { theme.bg })
+            .add_modifier(if active {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            });
+        let prefix = title.strip_suffix(&format!("{glyph} × ")).unwrap();
+        spans.push(Span::styled(prefix.to_owned(), style));
+        spans.push(Span::styled(glyph, style.fg(color)));
+        spans.push(Span::styled(" × ", style));
         x = x.saturating_add(width as u16);
     }
     spans.push(Span::styled(
@@ -1454,21 +1572,17 @@ fn highlight_chat_selection(
 }
 
 fn explorer(frame: &mut Frame, app: &mut App) {
-    let block = pane(
-        " Files · Ctrl+\\ hide · Enter opens ",
-        app.focus == Focus::Files,
-        app,
-    );
+    let block = pane(" Files ", app.focus == Focus::Files, app);
     let area = block.inner(app.sidebar_area);
     frame.render_widget(block, app.sidebar_area);
     let Some(e) = app.explorer.as_mut() else {
         return;
     };
     let height = usize::from(area.height.saturating_sub(1));
-    if e.selected < e.scroll {
+    if e.follow_selection && e.selected < e.scroll {
         e.scroll = e.selected;
     }
-    if height > 0 && e.selected >= e.scroll + height {
+    if e.follow_selection && height > 0 && e.selected >= e.scroll + height {
         e.scroll = e.selected + 1 - height;
     }
     let mut lines = vec![Line::styled(
@@ -1476,26 +1590,18 @@ fn explorer(frame: &mut Frame, app: &mut App) {
         Style::default().fg(app.theme.muted),
     )];
     for (i, entry) in e.entries.iter().enumerate().skip(e.scroll).take(height) {
-        let open = app.tabs.iter().any(|tab| {
-            tab.document
-                .path
-                .as_ref()
-                .and_then(|path| path.canonicalize().ok())
-                == entry.path.canonicalize().ok()
-        });
-        let active = app
-            .document
-            .path
-            .as_ref()
-            .and_then(|path| path.canonicalize().ok())
-            == entry.path.canonicalize().ok();
+        let open = app
+            .tabs
+            .iter()
+            .any(|tab| tab.document.path.as_ref() == Some(&entry.path));
+        let active = app.document.path.as_ref() == Some(&entry.path);
         let mut style = Style::default()
             .fg(if entry.directory || open {
                 app.theme.accent
             } else {
                 app.theme.fg
             })
-            .bg(if i == e.selected {
+            .bg(if i == e.selected || e.marked.contains(&entry.path) {
                 app.theme.selection
             } else {
                 app.theme.bg
@@ -1515,8 +1621,23 @@ fn explorer(frame: &mut Frame, app: &mut App) {
             .unwrap_or_default();
         lines.push(Line::styled(
             format!(
-                "{} {}{}{}",
+                "{} {}{} {}{}{}{}",
                 if i == e.selected { ">" } else { " " },
+                if e.marked.contains(&entry.path) {
+                    "*"
+                } else {
+                    " "
+                },
+                "  ".repeat(entry.depth),
+                if entry.directory {
+                    if e.expanded.contains(&entry.path) {
+                        "▾"
+                    } else {
+                        "▸"
+                    }
+                } else {
+                    " "
+                },
                 safe(&entry.name),
                 if entry.directory { "/" } else { "" },
                 badge
@@ -1525,6 +1646,164 @@ fn explorer(frame: &mut Frame, app: &mut App) {
         ));
     }
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn file_menu(frame: &mut Frame, app: &mut App) {
+    use crate::explorer::Action;
+    let area = frame.area();
+    let enabled = Action::ALL.map(|action| app.file_action_enabled(action));
+    let menu = app.file_menu.as_mut().unwrap();
+    let width = area.width.min(40);
+    let height = area.height.min(Action::ALL.len() as u16 + 2);
+    let rect = Rect::new(
+        menu.x.min(area.right().saturating_sub(width)).max(area.x),
+        menu.y.min(area.bottom().saturating_sub(height)).max(area.y),
+        width,
+        height,
+    );
+    let block = Block::bordered()
+        .title(" Files ")
+        .style(Style::default().bg(app.theme.surface).fg(app.theme.fg));
+    let inner = block.inner(rect);
+    app.file_menu_area = inner;
+    let rows = usize::from(inner.height);
+    if rows > 0 {
+        if menu.selected < menu.scroll {
+            menu.scroll = menu.selected;
+        }
+        if menu.selected >= menu.scroll + rows {
+            menu.scroll = menu.selected + 1 - rows;
+        }
+    }
+    let lines = Action::ALL
+        .iter()
+        .enumerate()
+        .skip(menu.scroll)
+        .take(rows)
+        .map(|(i, action)| {
+            Line::styled(
+                action.label(),
+                Style::default()
+                    .fg(if enabled[i] {
+                        app.theme.fg
+                    } else {
+                        app.theme.muted
+                    })
+                    .bg(if i == menu.selected {
+                        app.theme.selection
+                    } else {
+                        app.theme.surface
+                    }),
+            )
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn file_prompt(frame: &mut Frame, app: &mut App) {
+    use crate::explorer::Action;
+    let prompt = app.file_prompt.as_ref().unwrap();
+    let area = frame.area();
+    let width = area.width.min(72);
+    let height = area.height.min(14);
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    let title = match prompt.action {
+        Action::Delete => " Delete permanently ",
+        Action::Rename => " Rename ",
+        Action::NewFolder => " New folder ",
+        _ => " New file ",
+    };
+    let block = Block::bordered()
+        .title(title)
+        .style(Style::default().bg(app.theme.surface).fg(app.theme.fg));
+    let inner = block.inner(rect);
+    let mut lines = vec![];
+    let delete = prompt.action == Action::Delete;
+    if delete {
+        lines.push(Line::styled(
+            "Cannot be undone. Folders include all contents.",
+            Style::default().fg(app.theme.red),
+        ));
+    }
+    for path in prompt
+        .paths
+        .iter()
+        .take(usize::from(inner.height.saturating_sub(5)))
+    {
+        lines.push(Line::from(safe(
+            &path
+                .strip_prefix(&app.launch_root)
+                .unwrap_or(path)
+                .display()
+                .to_string(),
+        )));
+    }
+    if prompt.paths.len() > usize::from(inner.height.saturating_sub(5)) {
+        lines.push(Line::from(format!("… {} items total", prompt.paths.len())));
+    }
+    let input_row = lines.len() as u16;
+    if !delete {
+        lines.push(Line::styled(
+            safe(&prompt.input.text),
+            Style::default().bg(app.theme.selection),
+        ));
+    }
+    lines.push(Line::styled(
+        safe(&app.status),
+        Style::default().fg(if matches!(app.level, Level::Error | Level::Warning) {
+            app.theme.red
+        } else {
+            app.theme.muted
+        }),
+    ));
+    let buttons_y = inner.bottom().saturating_sub(2).max(inner.y);
+    lines.truncate(usize::from(buttons_y.saturating_sub(inner.y)));
+    let buttons = if delete {
+        vec![
+            Line::styled(
+                "Cancel (Esc / n)",
+                Style::default().bg(if !prompt.confirm {
+                    app.theme.selection
+                } else {
+                    app.theme.surface
+                }),
+            ),
+            Line::styled(
+                "Delete permanently (y)",
+                Style::default().fg(app.theme.red).bg(if prompt.confirm {
+                    app.theme.selection
+                } else {
+                    app.theme.surface
+                }),
+            ),
+        ]
+    } else {
+        vec![Line::from("Confirm (Enter)"), Line::from("Cancel (Esc)")]
+    };
+    app.file_prompt_area = Rect::new(
+        inner.x,
+        buttons_y,
+        inner.width,
+        inner.bottom().saturating_sub(buttons_y),
+    );
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(buttons), app.file_prompt_area);
+    if !delete && input_row < buttons_y.saturating_sub(inner.y) && inner.width > 0 {
+        let column = display_width(&prompt.input.text[..prompt.input.cursor]);
+        frame.set_cursor_position((
+            inner.x + (column as u16).min(inner.width - 1),
+            inner.y + input_row,
+        ));
+    }
 }
 
 struct QuestionRow {
@@ -3314,7 +3593,7 @@ mod tests {
                     buffer[(app.composer_area.x, app.composer_area.bottom())].bg,
                     app.theme.surface
                 );
-                assert_eq!(buffer[(app.chat_area.x, app.chat_area.y)].bg, app.theme.bg);
+                assert_eq!(buffer[(app.chat_area.x, app.chat_area.y)].symbol(), "»");
                 assert!(
                     buffer
                         .content()
@@ -3443,6 +3722,7 @@ mod tests {
             for (width, height) in [(140, 40), (124, 30), (124, 10), (80, 30), (30, 10)] {
                 for text in ["hello".into(), "wrapped 界👩‍💻\n".repeat(30)] {
                     let mut app = App::new(None).unwrap();
+                    app.sidebar_visible = false;
                     app.theme = crate::config::Theme::named(theme);
                     app.focus = Focus::Chat;
                     app.agent = 0;
@@ -3463,7 +3743,10 @@ mod tests {
                     }
                     assert_eq!(
                         footer_y,
-                        height - status_lines(&app, width as usize).len() as u16 - 2,
+                        height
+                            - displayed_status_lines(&app, app.tab_area.width as usize, height)
+                                .len() as u16
+                            - 2,
                         "no spacing below the prompt panel"
                     );
                     if width >= 124 {
@@ -3494,6 +3777,8 @@ mod tests {
             for agent in [0, 1] {
                 for width in [140, 80, 30] {
                     let mut app = App::new(None).unwrap();
+                    // At minimum width, test the full prompt without the optional tree.
+                    app.sidebar_visible = width >= 60;
                     app.theme = crate::config::Theme::named(theme);
                     app.agent = agent;
                     app.messages.clear();
@@ -3751,6 +4036,7 @@ mod tests {
     fn agent_and_model_are_inside_prompt_not_in_global_status() {
         for (width, height) in [(140, 40), (80, 30), (30, 10)] {
             let mut app = App::new(None).unwrap();
+            app.sidebar_visible = width >= 60;
             app.agent = 0;
             app.config.agent_modes.clear();
             app.config.model = "ollama::test:26b".into();
@@ -3835,6 +4121,7 @@ mod tests {
             for (mode, title) in [(AgentMode::Chat, "Chat"), (AgentMode::Agent, "Agent")] {
                 for path in [None, Some("draft.md"), Some("界👩‍💻.md")] {
                     let mut app = App::new(None).unwrap();
+                    app.sidebar_visible = width >= 60;
                     app.agent = 0;
                     app.config.model = "mock".into();
                     app.document.path = path.map(Into::into);
@@ -3864,27 +4151,34 @@ mod tests {
                         );
                     } else {
                         assert!(
-                            row(0, 0, width).trim().is_empty(),
+                            row(0, app.tab_area.x, width).trim().is_empty(),
                             "unexpected row0={:?} size={width}x{height}",
                             row(0, 0, width)
                         );
                     }
                     let header = row(app.chat_area.y, app.chat_area.x, app.chat_area.right());
-                    assert!(header.trim().is_empty());
-                    let count = status_lines(&app, width as usize).len() as u16;
+                    assert_eq!(header.trim(), "»");
+                    let count = displayed_status_lines(&app, app.tab_area.width as usize, height)
+                        .len() as u16;
                     let status = (height.saturating_sub(count + 1)..height.saturating_sub(1))
                         .map(|y| row(y, 0, width).trim().to_owned())
                         .collect::<Vec<_>>()
                         .join("");
-                    let expected_name = path.unwrap_or("[Untitled]");
+                    let expected_name = path.unwrap_or(if width == 30 {
+                        "[Untitled…"
+                    } else {
+                        "[Untitled]"
+                    });
                     assert!(
                         status.contains(expected_name),
                         "status={status:?} expected={expected_name:?} width={width} path={path:?}"
                     );
                     assert!(status.contains(" * · ") || status.contains("* ·"));
                     let compact = status.split_whitespace().collect::<String>();
-                    assert!(compact.contains("1words·7chars·7b"));
-                    assert!(compact.contains("Tokensin0out0"));
+                    if height >= 20 {
+                        assert!(compact.contains("1words·7chars·7b"));
+                        assert!(compact.contains("Tokensin0out0"));
+                    }
                     assert!(!status.contains("CHAT"));
                     assert!(!status.contains("EDITOR"));
                     assert!(!status.contains(&app.agents[app.agent].name));
@@ -3902,19 +4196,18 @@ mod tests {
                     app.document.undo();
                     terminal.draw(|frame| draw(frame, &mut app)).unwrap();
                     let buffer = terminal.backend().buffer();
-                    let y = height - status_lines(&app, width as usize).len() as u16 - 1;
+                    let y = height
+                        - displayed_status_lines(&app, app.tab_area.width as usize, height).len()
+                            as u16
+                        - 1;
                     let mut status = String::new();
-                    let mut x = 0;
+                    let mut x = app.tab_area.x;
                     while x < width {
                         let symbol = buffer[(x, y)].symbol();
                         status.push_str(symbol);
                         x += display_width(symbol).max(1) as u16;
                     }
-                    assert!(
-                        status
-                            .trim()
-                            .starts_with(&format!("{} · 1:1", path.unwrap_or("[Untitled]")))
-                    );
+                    assert!(status.trim().starts_with(&format!("{expected_name} · 1:1")));
                 }
             }
         }
@@ -4072,6 +4365,388 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_mouse_rows_select_expand_open_and_preserve_multi_selection_menu() {
+        use crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        std::fs::write(root.join("folder/child.md"), "child").unwrap();
+        std::fs::write(root.join("other.md"), "other").unwrap();
+        let mut app = App::new(None).unwrap();
+        app.launch_root = root.clone();
+        app.command("/files").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let x = app.sidebar_area.x + 5;
+        let y = app.sidebar_area.y + 2;
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.explorer.as_ref().unwrap().entries.len(), 3);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x + 4,
+            row: y + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(app.document.text.is_empty(), "single click must not open");
+        assert_eq!(
+            app.explorer.as_ref().unwrap().current().unwrap().name,
+            "child.md"
+        );
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: x + 4,
+            row: y + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.explorer.as_ref().unwrap().marked.len(), 3);
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let menu = app.file_menu_area;
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: menu.x,
+            row: menu.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(app.file_menu.is_none());
+        assert_eq!(
+            app.file_clipboard.as_ref().unwrap().paths,
+            vec![root.join("folder"), root.join("other.md")]
+        );
+        // Two unmodified clicks open the child; the menu must reset click tracking.
+        for _ in 0..2 {
+            app.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: x + 4,
+                row: y + 1,
+                modifiers: KeyModifiers::NONE,
+            });
+        }
+        assert_eq!(app.document.text, "child");
+    }
+
+    #[test]
+    fn file_popups_fit_narrow_terminals_and_scrolled_menu_mouse_hits_correct_action() {
+        use crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        for (width, height) in [(140, 40), (30, 10), (10, 5)] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut app = App::new(None).unwrap();
+            app.launch_root = temp.path().canonicalize().unwrap();
+            app.command("/files").unwrap();
+            app.key(KeyEvent::new(KeyCode::F(10), KeyModifiers::SHIFT));
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            for _ in 0..10 {
+                app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            }
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert!(app.file_menu_area.right() <= width);
+            assert!(app.file_menu_area.bottom() <= height);
+            let scroll = app.file_menu.as_ref().unwrap().scroll;
+            assert!(scroll <= 10);
+            let row = app.file_menu_area.y + (10 - scroll) as u16;
+            app.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: app.file_menu_area.x,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert!(
+                app.file_menu.is_none(),
+                "visible last row should invoke Refresh"
+            );
+            app.key(KeyEvent::new(
+                KeyCode::Char('N'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ));
+            app.paste("界e\u{301}.md");
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            assert!(app.file_prompt_area.right() <= width);
+            assert!(app.file_prompt_area.bottom() <= height);
+            assert!(app.file_prompt.is_some());
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert!(app.file_prompt.is_none());
+        }
+    }
+
+    #[test]
+    fn sidebar_buttons_toggle_both_panes_without_adding_rows_or_losing_drafts() {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        for (width, height) in [(160, 40), (124, 30), (80, 30), (30, 10)] {
+            let mut app = App::new(None).unwrap();
+            app.compose_insert("draft 界");
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let shown_width = app.editor_area.width;
+            for bot in [false, true] {
+                let area = app.bot_toggle_area;
+                if app.bot_visible {
+                    assert_eq!(area.y, app.chat_area.y);
+                }
+                app.mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: area.right() - 1,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                });
+                assert_eq!(app.bot_visible, bot);
+                assert_eq!(app.composer, "draft 界");
+                terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+                if !bot {
+                    assert_eq!(app.chat_area, Rect::default());
+                    assert_eq!(app.composer_area, Rect::default());
+                    assert!(app.chat_view_rows.is_empty());
+                    assert!(app.editor_area.width + COLLAPSED_RAIL_WIDTH >= shown_width);
+                    assert_eq!(app.focus, Focus::Editor);
+                    assert!(
+                        terminal
+                            .backend()
+                            .buffer()
+                            .content()
+                            .iter()
+                            .map(|c| c.symbol())
+                            .collect::<String>()
+                            .contains("«")
+                    );
+                } else {
+                    assert!(app.chat_area.width > 0 && app.chat_area.height > 0);
+                    assert_eq!(app.focus, Focus::Chat);
+                }
+                if bot {
+                    assert_eq!(app.bot_toggle_area.y, app.chat_area.y);
+                    assert_eq!(app.bot_toggle_area.height, 1);
+                } else {
+                    assert_eq!(app.bot_toggle_area.width, COLLAPSED_RAIL_WIDTH);
+                    assert_eq!(app.bot_toggle_area.bottom(), app.editor_area.bottom() + 1);
+                    assert!(app.bot_toggle_area.bottom() < height);
+                }
+            }
+            for files in [false, true] {
+                let area = app.files_toggle_area;
+                app.mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: area.x,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                });
+                assert_eq!(app.sidebar_visible, files);
+                terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+                if !files {
+                    assert_eq!(app.sidebar_area, Rect::default());
+                    assert_eq!(app.sidebar_divider_area, Rect::default());
+                    assert_eq!(app.files_toggle_area.width, COLLAPSED_RAIL_WIDTH);
+                    assert_eq!(app.files_toggle_area.height, height);
+                } else {
+                    assert!(app.sidebar_area.width > 0);
+                    assert_eq!(app.sidebar_area.y, 0);
+                    assert_eq!(app.sidebar_area.height, height);
+                    assert_eq!(app.files_toggle_area.y, 0);
+                    assert_eq!(app.tab_area.x, app.sidebar_divider_area.right());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_sidebar_visibility_combinations_fit_and_clear_stale_small_terminal_hitboxes() {
+        for (width, height) in [(160, 40), (124, 30), (80, 30), (30, 10)] {
+            for files in [true, false] {
+                for bot in [true, false] {
+                    let mut app = App::new(None).unwrap();
+                    app.sidebar_visible = files;
+                    app.set_bot_visible(bot);
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+                    for area in [
+                        app.editor_area,
+                        app.sidebar_area,
+                        app.chat_area,
+                        app.files_toggle_area,
+                        app.bot_toggle_area,
+                    ] {
+                        assert!(area.right() <= width);
+                        assert!(area.bottom() <= height);
+                    }
+                    assert!(app.editor_area.width > 0 && app.editor_area.height > 0);
+                    if bot {
+                        assert_eq!(app.bot_toggle_area.y, app.chat_area.y);
+                    } else {
+                        assert_eq!(app.bot_toggle_area.width, COLLAPSED_RAIL_WIDTH);
+                        assert_eq!(app.bot_toggle_area.bottom(), app.editor_area.bottom() + 1);
+                        assert!(app.bot_toggle_area.bottom() < height);
+                    }
+                    assert!(app.files_toggle_area.right() <= app.bot_toggle_area.x);
+                    if !bot {
+                        assert_eq!(app.composer_area, Rect::default());
+                        assert!(
+                            app.editor_area.height
+                                >= height.saturating_sub(
+                                    status_lines(&app, app.tab_area.width as usize).len() as u16
+                                        + 4
+                                )
+                        );
+                    }
+                    let mut tiny = Terminal::new(TestBackend::new(10, 5)).unwrap();
+                    tiny.draw(|frame| draw(frame, &mut app)).unwrap();
+                    assert_eq!(app.files_toggle_area, Rect::default());
+                    assert_eq!(app.bot_toggle_area, Rect::default());
+                    assert_eq!(app.tab_area, Rect::default());
+                    assert_eq!(app.sidebar_area, Rect::default());
+                    assert_eq!(app.composer_area, Rect::default());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_controls_match_pane_background_and_padded_rails_leave_footer_full_width() {
+        for theme in ["mocha", "daylight"] {
+            for (width, height) in [(160, 40), (80, 30), (30, 10)] {
+                for files in [true, false] {
+                    for bot in [true, false] {
+                        let mut app = App::new(None).unwrap();
+                        app.theme = crate::config::Theme::named(theme);
+                        app.sidebar_visible = files;
+                        app.set_bot_visible(bot);
+                        app.notify(Level::Info, "m".repeat(usize::from(width) * 2));
+                        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+                        let buffer = terminal.backend().buffer();
+                        if files {
+                            let header = (app.sidebar_area.x..app.sidebar_area.right())
+                                .map(|x| buffer[(x, app.sidebar_area.y)].symbol())
+                                .collect::<String>();
+                            assert!(header.contains("Files"));
+                            assert!(!header.contains("Enter opens"));
+                        }
+                        let files_arrow_x = if files {
+                            app.files_toggle_area.x
+                        } else {
+                            app.files_toggle_area.x + 1
+                        };
+                        let bot_arrow_x = app.bot_toggle_area.x + u16::from(!bot);
+                        assert_eq!(buffer[(files_arrow_x, 0)].bg, app.theme.bg);
+                        assert_eq!(
+                            buffer[(bot_arrow_x, app.bot_toggle_area.y)].bg,
+                            app.theme.bg
+                        );
+                        for rail in [
+                            (!files).then_some(app.files_toggle_area),
+                            (!bot).then_some(app.bot_toggle_area),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            assert_eq!(rail.width, COLLAPSED_RAIL_WIDTH);
+                            for y in rail.y..rail.bottom() {
+                                for x in [rail.x, rail.right() - 1] {
+                                    assert_eq!(buffer[(x, y)].symbol(), " ");
+                                    assert_eq!(buffer[(x, y)].bg, app.theme.bg);
+                                }
+                            }
+                        }
+                        if !bot {
+                            let rail = app.bot_toggle_area;
+                            let footer_y = rail.bottom();
+                            let expected =
+                                displayed_status_lines(&app, app.tab_area.width as usize, height);
+                            let status = (app.tab_area.x..width)
+                                .map(|x| buffer[(x, footer_y)].symbol())
+                                .collect::<String>();
+                            assert_eq!(status.trim_end(), expected[0].trim_end());
+                            // Message text can use even the columns below the rail.
+                            assert_eq!(buffer[(width - 1, height - 1)].symbol(), "m");
+                            assert_eq!(buffer[(rail.x + 1, rail.bottom() - 1)].symbol(), "○");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tab_status_symbols_and_unicode_titles_share_mouse_geometry() {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut app = App::new(None).unwrap();
+        app.document.path = Some(format!("{}\n.md", "界e\u{301}".repeat(30)).into());
+        app.set_active_bot_outcome(crate::live::BotOutcome::Error);
+        app.add_tab();
+        app.set_active_bot_outcome(crate::live::BotOutcome::MockDone);
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let title = crate::app::tab_title_for_mouse(&app.tabs[0]);
+        let width = display_width(&title) as u16;
+        assert!(width <= 32);
+        assert!(!title.contains('\n'));
+        let status_x = app.tab_area.x + width - 4;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(status_x, app.tab_area.y)].symbol(), "!");
+        assert_eq!(buffer[(status_x, app.tab_area.y)].fg, app.theme.red);
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: status_x,
+            row: app.tab_area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.active_tab, 0);
+        assert_eq!(app.tabs[0].bot_outcome, crate::live::BotOutcome::Error);
+        // If a long tab cannot fit, + is drawn and clicked at the same position.
+        let mut narrow = Terminal::new(TestBackend::new(30, 12)).unwrap();
+        narrow.draw(|frame| draw(frame, &mut app)).unwrap();
+        assert_eq!(
+            narrow.backend().buffer()[(app.tab_area.x + 1, app.tab_area.y)].symbol(),
+            "+"
+        );
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: app.tab_area.x + 1,
+            row: app.tab_area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.tabs.len(), 3);
+    }
+
+    #[test]
+    fn collapsed_bot_final_status_is_compact_and_does_not_follow_generic_errors() {
+        use crate::live::BotOutcome;
+        let mut app = App::new(None).unwrap();
+        app.set_bot_visible(false);
+        for (outcome, label) in [
+            (BotOutcome::Idle, "Idle"),
+            (BotOutcome::Done, "Done"),
+            (BotOutcome::MockDone, "Done (mock)"),
+            (BotOutcome::Error, "Error"),
+            (BotOutcome::Cancelled, "Cancelled"),
+        ] {
+            app.set_active_bot_outcome(outcome);
+            app.notify(Level::Error, "Unrelated file error");
+            assert!(bot_indicator(&app, 32).to_string().contains(label));
+            let compact = bot_indicator(&app, 1);
+            assert_eq!(display_width(&compact.to_string()), 1);
+            let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let rail = app.bot_toggle_area;
+            assert_eq!(
+                terminal.backend().buffer()[(rail.x + 1, rail.y)].symbol(),
+                "«"
+            );
+            assert_eq!(
+                terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
+                compact.to_string()
+            );
+        }
+    }
+
+    #[test]
     fn renders_wide_and_narrow_layouts() {
         for (width, height) in [(140, 40), (124, 30), (80, 30), (30, 10), (10, 5)] {
             let mut app = App::new(None).unwrap();
@@ -4082,7 +4757,7 @@ mod tests {
                 assert!(app.chat_area.x > app.editor_area.x);
             }
             if width == 124 {
-                assert!(!app.sidebar_visible);
+                assert!(app.sidebar_visible);
                 assert!(app.editor_area.width >= 30);
                 assert!(app.chat_area.width >= 30);
             }

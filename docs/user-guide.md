@@ -6,7 +6,7 @@ Start with `qued [file]`. Type in the editor. Tab key switches editor/chat focus
 
 ## Document tabs
 
-Open another file with `/open "a file.md"` or the file explorer to open it in a new tab. Clicking an existing open file activates its tab instead of opening a duplicate. The tab strip shows the filename, an unsaved `●` marker, and a review `◇` marker. Click a title to activate it, `×` to close it, or `+` to create an unnamed document. Closing dirty or pending work uses the existing Save/Discard/Cancel confirmation.
+Open another file with `/open "a file.md"` or the file explorer to open it in a new tab. Clicking an existing open file activates its tab instead of opening a duplicate. The tab strip shows the filename, an unsaved `●` marker, and a review `◇` marker. Click a title to activate it, `×` to close it, or `+` to create an unnamed document. **Ctrl+W** closes the current tab from any pane in both profiles. Closing dirty or pending work uses the existing Save/Discard/Cancel confirmation; closing the last tab leaves a fresh unnamed document rather than exiting. Emacs Cut uses **Ctrl+X** instead of Ctrl+W.
 
 Use **Ctrl+Tab** for the next tab and **Ctrl+Shift+Tab** for the previous tab. **Ctrl+PageDown / Ctrl+PageUp** are portable fallbacks for terminals that do not report modified Tab keys. **Alt+1–Alt+8** select tabs 1–8, **Alt+9** selects the last tab, and **Alt+0** returns to the previously active tab.
 
@@ -98,6 +98,48 @@ Submitted messages and system output stay plain. Links and images are only color
 text: the renderer does not open URLs or fetch content. Code blocks use a code color,
 not language-specific syntax highlighting.
 
+## Pane visibility
+
+Files and Bot are visible by default. Later launches restore your saved hide/show
+choices. The launch-directory tree and chat draft/history remain intact when hidden.
+
+- Files spans the full terminal height, beside tabs, editor, status, and messages.
+  Its header simply says **Files**. Click **`«`** at its top-right to collapse it,
+  or **`»`** atop its padded rail to expand it.
+  **Ctrl+\\** toggles it; **Ctrl+Shift+E** shows and focuses it.
+- Click **`»`** at Bot's top-left to collapse it, or **`«`** atop its padded right rail to expand it.
+  **Ctrl+Shift+B** toggles it in both profiles without conflicting with Ctrl+B
+  formatting. `/bot` is the portable fallback; `/bot show` and `/bot hide` are explicit.
+- Opening Bot focuses its preserved prompt. Hiding Bot moves focus to the editor
+  only if Bot was focused; otherwise focus stays where it was. Tab skips hidden
+  panes, switching editor/Files when Bot is hidden and Files is visible.
+- Each document tab shows its own agent-status symbol, separate from its unsaved
+  marker: **○** idle, an animated spinner working, **✓** done (including offline
+  mock replies), **!** error, or **–** cancelled. Permission/question waits use
+  a yellow spinner. Mock responses remain explicitly labeled offline in chat.
+- Collapsed Bot shows the **current tab's** status at the bottom of its rail.
+  The rail ends above document status and messages, which continue across the
+  full width below Bot whether it is expanded or collapsed.
+  Switching tabs never transfers another tab's activity or completion status.
+  A Done badge (including mock completion) resets to Idle when you leave that tab
+  after visiting it. A response completed on an inactive tab keeps its Done badge
+  until you visit and leave it; running, error, and cancelled states are unchanged.
+  This acknowledges the indicator only—it does not clear chat or pending edits.
+  Status remains in memory for this run; new/resumed conversations reset the
+  current tab to Idle. Unrelated file errors do not change agent outcomes.
+- Collapsed rails are three columns wide: one symbol column with a blank column
+  on each side. Their arrows use the same background as the original pane.
+  Rails remain clickable along their height; the rest of their pane's
+  space returns to the editor. The bottom rows contain document status and messages,
+  not toggle buttons. At very small terminal heights, statistics may be clipped
+  to preserve a usable editor and prompt. Narrow terminals keep Bot stacked below
+  the editor when expanded.
+- There is still only one live request and a shared conversation/prompt. An edit
+  finishing while another tab is active is rejected as stale rather than applied
+  to that other document; return to the originating tab before completion.
+- Hiding Bot does **not** cancel a response or approve any tool. Permission and
+  question popups remain visible and require the usual explicit decisions.
+
 ## Files
 
 - Ctrl+S or `/save` saves the current document.
@@ -108,7 +150,36 @@ not language-specific syntax highlighting.
 - `/save "new name.md"` saves to an unused path; existing unrelated files are not overwritten.
 - `/open "file.md"` opens text, or creates an empty document at a missing filename.
 - `/files [directory]` opens the file sidebar; its starting folder is the launch directory. Opening a file keeps the sidebar visible.
-- In the sidebar, Up/Down choose an entry, Enter opens it, and Left or Backspace returns to the parent folder without leaving the launch directory. There is no `../` entry. Escape focuses the editor.
+- The sidebar is an expandable tree rooted at the directory where Qued launched.
+  Right expands a folder (or selects its first child); Left/Backspace collapses
+  it or selects its parent. Enter opens a file or toggles a folder. Expansion
+  survives opening files and refreshes during the current run. There is no `../`.
+- Click selects; double-click opens/toggles; click the folder arrow to expand.
+  Shift+Up/Down or Shift+click selects a range, Ctrl+Space or Ctrl+click toggles
+  individual entries, and Ctrl+A selects all visible entries. Collapsing a folder
+  clears hidden selection targets. Escape clears multi-selection, then leaves.
+- With sidebar focus, Ctrl+C/X/V copies/cuts/pastes **files**, using a separate
+  internal clipboard. Paste targets the current folder, or the current file's
+  parent; a blank-space right-click targets the launch root. Copy/duplicate use
+  saved disk contents, not unsaved buffers.
+- Ctrl+D duplicates to `name copy.ext` (then `name copy 2.ext`, etc.). F2 renames
+  one item. Ctrl+Shift+N creates a folder. F5 or `/files refresh` refreshes the tree.
+- Right-click or Shift+F10 opens a keyboard/mouse menu with Open, Expand/Collapse,
+  Copy, Cut, Paste, Duplicate, Rename, Delete, New File, New Folder, and Refresh.
+  Right-clicking inside a multi-selection preserves it; other entries become the
+  target. Disabled actions are muted. Arrows/Enter choose; Escape closes.
+- Delete opens a **permanent deletion** confirmation, including recursive folder
+  contents. Cancel is default; choose Delete or press `y` to confirm. There is no
+  trash or filesystem undo. Selected parents cover selected descendants once.
+- Existing destinations are never silently overwritten. Renames/moves update open
+  tab paths; save dirty affected tabs and resolve reviews first. Close affected
+  tabs before deleting. File operations cannot start while an agent is active.
+  Recursive operations run off the terminal loop; input waits until completion.
+  A batch error reports earlier completed items rather than pretending rollback.
+- Copy/move currently refuse symbolic links and special files rather than following
+  them. Symlink directories cannot expand, and operations cannot traverse symlink
+  parents or leave the launch root. Moves are copy-then-delete (sources are kept
+  until copying succeeds); filesystem metadata preservation is limited to permissions.
 - `/cd <directory>` changes the chat workspace, not the open document's path.
 - `/ls [directory]` prints a user-requested listing in chat.
 

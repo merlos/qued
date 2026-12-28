@@ -32,7 +32,7 @@ def has_disambiguate_escape_codes(output):
 
 
 class TerminalApp:
-    def __init__(self, document, config, width=140, height=40, extra_env=None, backend=b"mock", start_in_editor=True):
+    def __init__(self, document, config, width=140, height=40, extra_env=None, backend=b"mock", start_in_editor=True, working_directory=None):
         self.master, self.slave = pty.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         self.original_attrs = termios.tcgetattr(self.slave)
@@ -46,7 +46,7 @@ class TerminalApp:
         self.process = subprocess.Popen(
             [str(BINARY)] + ([str(document)] if document is not None else []),
             stdin=self.slave, stdout=self.slave,
-            stderr=self.slave, env=env, cwd=ROOT, preexec_fn=attach_terminal,
+            stderr=self.slave, env=env, cwd=working_directory or ROOT, preexec_fn=attach_terminal,
         )
         self.output = bytearray()
         self.screen = [[" " for _ in range(width)] for _ in range(height)]
@@ -130,6 +130,18 @@ class TerminalApp:
         if rendered:
             self.wait_for(rendered)
 
+    def wait_for_cell(self, column, row, symbol, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.screen[row][column] == symbol:
+                return
+            ready, _, _ = select.select([self.master], [], [], 0.1)
+            if ready:
+                self.feed(os.read(self.master, 65536))
+            if self.process.poll() is not None:
+                break
+        raise AssertionError(f"Cell ({column}, {row}) did not render {symbol!r}")
+
     def finish(self):
         self.process.wait(timeout=5)
         if self.process.returncode != 0:
@@ -158,6 +170,83 @@ class KeyboardEnhancementTests(unittest.TestCase):
 
 
 class SmokeTests(unittest.TestCase):
+    def test_sidebar_toggles_preserve_prompt_and_restore_visibility(self):
+        with tempfile.TemporaryDirectory(prefix="qued-sidebars-") as directory:
+            root = Path(directory)
+            doc = root / "draft.md"
+            doc.write_text("")
+            config = root / "config"
+            app = TerminalApp(doc, config, start_in_editor=False)
+            self.addCleanup(app.close)
+            self.assertEqual(app.screen[0][27], "«")
+            app.send("draft 界".encode(), "draft 界".encode())
+            app.send(b"\x1b[98;6u", "«".encode())  # Ctrl+Shift+B
+            self.assertFalse(json.loads((root / "state/qued/ui-state.json").read_text())["bot_visible"])
+            app.send(b"editor\x13", b"Saved")
+            self.assertEqual(doc.read_text(), "editor")
+            app.send(b"\x1b[98;6u", b"draft")
+            app.send(b"\x1b[97;6u/bot hide\r", "«".encode())  # Replace prompt with command
+            # Files has a top-right control and a full-height clickable collapsed rail.
+            app.send(b"\x1b[<0;28;1M\x1b[<0;28;1m", "» draft.md".encode())
+            self.assertEqual(app.screen[0][1], "»")
+            app.send(b"\x1b[<0;1;20M\x1b[<0;1;20m", b"Files")
+            self.assertEqual(app.screen[0][27], "«")
+            app.send(b"\x11")
+            app.finish()
+            restarted = TerminalApp(doc, config, backend="«".encode(), start_in_editor=False)
+            self.addCleanup(restarted.close)
+            restarted.wait_for_cell(138, 37, "○")
+            self.assertEqual(restarted.screen[1][-2], "«")
+            self.assertEqual(restarted.screen[37][-2], "○")
+            self.assertNotEqual(restarted.screen[-1][-2], "○")
+            self.assertEqual(restarted.screen[0][27], "«")
+            restarted.send(b"\x1b[98;6u", b"mock")
+            restarted.send(b"\x11")
+            restarted.finish()
+
+    def test_ctrl_w_closes_tabs_with_dirty_confirmation_and_keeps_app_running(self):
+        with tempfile.TemporaryDirectory(prefix="qued-close-tab-") as directory:
+            doc, app = self.launch(directory)
+            app.send(b"\x14", b"Untitled")  # Ctrl+T
+            app.send("unsaved 界".encode() + b"\x17", b"Confirm")  # Ctrl+W
+            app.send(b"c")  # Cancel
+            app.send(b"\x17", b"Confirm")
+            app.send(b"d", b"draft.md")  # Discard only the active unnamed tab
+            self.assertEqual(doc.read_text(), "")
+            app.send(b"\x17", b"Untitled")  # Last tab becomes a fresh unnamed document
+            app.send(b"\x11")
+            app.finish()
+
+    def test_launch_root_tree_duplicate_rename_and_confirmed_delete(self):
+        with tempfile.TemporaryDirectory(prefix="qued-files-") as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            folder = workspace / "folder"
+            folder.mkdir(parents=True)
+            original = folder / "nested.md"
+            original.write_text("saved Unicode 界\n", encoding="utf-8")
+            app = TerminalApp(None, root / "config", start_in_editor=False, working_directory=workspace)
+            self.addCleanup(app.close)
+            app.send(b"\x1b[101;6u", b"folder")  # Ctrl+Shift+E
+            app.send(b"\x1b[C", b"nested.md")  # expand in place
+            app.send(b"\x1b[C\x04", b"nested copy.md")  # enter children; Ctrl+D
+            duplicate = folder / "nested copy.md"
+            self.assertEqual(duplicate.read_text(), original.read_text())
+            app.send(b"\x1b[12~", b"Rename")  # F2
+            app.send(b"\x1b[200~renamed.md\x1b[201~\r", b"File operation completed")
+            renamed = folder / "renamed.md"
+            self.assertTrue(renamed.exists())
+            self.assertFalse(duplicate.exists())
+            app.send(b"\x1b[3~", b"Delete permanently")
+            app.send(b"\r")  # Cancel is the default
+            app.send(b"\x1b[3~", b"Delete permanently")
+            self.assertTrue(renamed.exists())
+            app.send(b"y", b"File operation completed")
+            self.assertFalse(renamed.exists())
+            self.assertEqual(original.read_text(), "saved Unicode 界\n")
+            app.send(b"\x11")
+            app.finish()
+
     def test_editor_mark_formatting_and_empty_line_kill(self):
         with tempfile.TemporaryDirectory(prefix="qued-formatting-") as directory:
             doc, app = self.launch(directory)
@@ -199,7 +288,7 @@ class SmokeTests(unittest.TestCase):
     def test_agent_reply_mouse_selection_copies_into_editor(self):
         with tempfile.TemporaryDirectory(prefix="qued-reply-clipboard-") as directory:
             doc, app = self.launch(directory)
-            app.send(b"\thello\r", b"Mock mode is selected.")
+            app.send(b"\thello\r", b"replacement.")
             body = next((row, "".join(line).index("Planner is selected."))
                         for row, line in enumerate(app.screen)
                         if "Planner is selected." in "".join(line))
@@ -268,7 +357,7 @@ class SmokeTests(unittest.TestCase):
             app.send(b"\x1b[B\r", b"Agent selected and remembered: Blogger")
             saved = (Path(directory) / "state/qued/ui-state.json").read_text()
             self.assertIn('"last_agent":"Blogger"', saved)
-            app.send(b"first\x0asecond\x01\x0bkept\x05!\r", b"Mock mode is selected.")
+            app.send(b"first\x0asecond\x01\x0bkept\x05!\r", b"replacement.")
             visible = "\n".join("".join(row) for row in app.screen)
             self.assertIn("first", visible)
             self.assertIn("kept!", visible)
@@ -342,7 +431,7 @@ class SmokeTests(unittest.TestCase):
             visible = "\n".join("".join(row) for row in app.screen)
             self.assertNotIn("you:", visible)
             self.assertNotIn("/mode agent", visible)
-            self.assertIn("draft.md ×", "".join(app.screen[0]))
+            self.assertIn("draft.md ○ ×", "".join(app.screen[0]))
             self.assertEqual("".join(app.screen[-2]).strip(), "draft.md · 1:1 · 0 words · 0 chars · 0 b · Tokens in 0 out 0")
             app.send(b"/models ollama::remembered\r", b"Model selected and remembered")
             saved = (root / "state/qued/ui-state.json").read_text()
@@ -461,6 +550,36 @@ class FakeProvider:
 
 
 class LiveSmokeTests(unittest.TestCase):
+    def test_collapsed_bot_animates_and_finishes_without_cancelling_response(self):
+        gate = threading.Event()
+        with tempfile.TemporaryDirectory(prefix="qued-collapsed-bot-") as directory:
+            doc, provider, app = self.launch_edit_fixture(
+                directory, [{"content": "Completed response", "gate": gate}], mode="chat"
+            )
+            self.addCleanup(gate.set)
+            app.send(b"Explain\r", b"Thinking")
+            app.send(b"\x1b[98;6u", "«".encode())
+            glyphs = set()
+            for _ in range(6):
+                app.wait_for("«".encode())
+                glyphs.update(c for c in "".join(app.screen[37]) if "\u2800" <= c <= "\u28ff")
+            self.assertGreater(len(glyphs), 1, "collapsed spinner must animate")
+            gate.set()
+            app.wait_for("✓".encode())
+            app.wait_for_cell(138, 37, "✓")
+            self.assertEqual(app.screen[37][-2], "✓")
+            app.send(b"\x1b[98;6u", b"Completed response")
+            # Leaving the visited completed tab acknowledges its badge.
+            app.send(b"\x14", b"Untitled")  # Ctrl+T
+            app.wait_for_cell(39, 0, "○")
+            app.send(b"\x1b[9;6u")  # Ctrl+Shift+Tab back to the original document
+            app.send(b"\x1b[98;6u", "«".encode())
+            app.wait_for_cell(138, 37, "○")
+            self.assertEqual(len(provider.requests), 1)
+            self.assertEqual(doc.read_text(), "one\nmiddle\ntwo\n")
+            app.send(b"\x11")
+            app.finish()
+
     def launch_edit_fixture(self, directory, responses, mode="agent"):
         root = Path(directory)
         doc = root / "draft.md"
@@ -911,7 +1030,7 @@ class LiveSmokeTests(unittest.TestCase):
             (config / "qued/config.yaml").write_text("persist_sessions: true\n")
             first = TerminalApp(doc, config)
             self.addCleanup(first.close)
-            first.send(b"\tremember this conversation\r", b"Mock mode is selected")
+            first.send(b"\tremember this conversation\r", b"replacement.")
             first.send(b"\x11")
             first.finish()
             records = list((root / "state/qued").glob("session-*.json"))
@@ -932,7 +1051,8 @@ class LiveSmokeTests(unittest.TestCase):
             doc.write_text("")
             app = TerminalApp(doc, root / "config")
             self.addCleanup(app.close)
-            app.send(b"signal-safe text\t/version\r", b"qued")
+            version = subprocess.check_output([str(BINARY), "--version"]).strip()
+            app.send(b"signal-safe text\t/version\r", version)
             app.process.terminate()
             app.finish()
             self.assertEqual(doc.read_text(), "")

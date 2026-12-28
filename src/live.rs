@@ -27,6 +27,19 @@ pub struct Live {
     pub discovery: Option<Discovery>,
     /// Observed usage in this application run; /new and resume do not reset or replay it.
     pub usage: backend::RequestUsage,
+    pub outcome: BotOutcome,
+    /// Stable identity of the document tab that started the single live request.
+    pub tab_id: Option<uuid::Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BotOutcome {
+    #[default]
+    Idle,
+    Done,
+    MockDone,
+    Error,
+    Cancelled,
 }
 pub struct Discovery {
     receiver: oneshot::Receiver<DiscoveryResults>,
@@ -144,6 +157,29 @@ fn system_prompt(
 }
 
 impl App {
+    pub(crate) fn set_active_bot_outcome(&mut self, outcome: BotOutcome) {
+        self.live.outcome = outcome;
+        self.tabs[self.active_tab].bot_outcome = outcome;
+    }
+
+    fn set_live_outcome(&mut self, outcome: BotOutcome) {
+        self.live.outcome = outcome;
+        let id = self.live.tab_id.unwrap_or(self.tabs[self.active_tab].id);
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.bot_outcome = outcome;
+        }
+    }
+
+    pub(crate) fn tab_activity_label(&self, index: usize) -> Option<&'static str> {
+        let tab = self.tabs.get(index)?;
+        if self.live.tab_id.is_some_and(|id| id != tab.id)
+            || (self.live.tab_id.is_none() && index != self.active_tab)
+        {
+            return None;
+        }
+        self.activity_label()
+    }
+
     pub fn backend_label(&self) -> &str {
         if self.config.model == "mock" {
             "MOCK"
@@ -200,6 +236,9 @@ impl App {
     }
 
     pub fn start_live(&mut self, prompt: &str, compact: bool) -> Result<()> {
+        if self.file_job.is_some() {
+            bail!("Wait for the file operation to finish");
+        }
         if self.busy() {
             bail!("An agent is running; press Esc or use /cancel first");
         }
@@ -315,6 +354,8 @@ impl App {
             usage_pending: false,
             waiting_for_continuation: false,
         });
+        self.live.tab_id = Some(self.tabs[self.active_tab].id);
+        self.set_live_outcome(BotOutcome::Idle);
         self.notify(
             Level::Info,
             if mode == AgentMode::Agent && !compact {
@@ -439,6 +480,7 @@ impl App {
                     let Some(job) = self.live.job.take() else {
                         continue;
                     };
+                    self.set_live_outcome(BotOutcome::Done);
                     self.live.permission = None;
                     self.live.question = None;
                     if job.compact {
@@ -448,6 +490,7 @@ impl App {
                             .map(|m| m.text.clone())
                             .unwrap_or_default();
                         if summary.trim().is_empty() {
+                            self.set_live_outcome(BotOutcome::Error);
                             self.notify(
                                 Level::Error,
                                 "Compaction returned no summary; original history retained",
@@ -468,15 +511,35 @@ impl App {
                         self.live.history = history;
                         if let Some(replacement) = job.proposal {
                             match job.snapshot {
-                                Some(a) if a.revision == self.document.revision && self.document.text.get(a.range.clone()) == Some(a.text.as_str()) => {
-                                    if replacement == a.text { self.notify(Level::Info, "Agent proposal has no changes"); }
-                                    else {
-                                        if let Err(error) = self.apply_agent_edit(a.range, &replacement) {
-                                            self.notify(Level::Error, format!("Agent edit not applied or saved: {error:#}"));
+                                Some(a)
+                                    if self
+                                        .live
+                                        .tab_id
+                                        .is_none_or(|id| id == self.tabs[self.active_tab].id)
+                                        && a.revision == self.document.revision
+                                        && self.document.text.get(a.range.clone())
+                                            == Some(a.text.as_str()) =>
+                                {
+                                    if replacement == a.text {
+                                        self.notify(Level::Info, "Agent proposal has no changes");
+                                    } else {
+                                        if let Err(error) =
+                                            self.apply_agent_edit(a.range, &replacement)
+                                        {
+                                            self.set_live_outcome(BotOutcome::Error);
+                                            self.notify(
+                                                Level::Error,
+                                                format!(
+                                                    "Agent edit not applied or saved: {error:#}"
+                                                ),
+                                            );
                                         }
                                     }
-                                },
-                                _ => self.notify(Level::Warning, "Agent proposal is stale; document unchanged. Retry against the current document."),
+                                }
+                                _ => {
+                                    self.set_live_outcome(BotOutcome::Error);
+                                    self.notify(Level::Warning, "Agent proposal is stale; document unchanged. Retry against the current document.");
+                                }
                             }
                         } else {
                             self.notify(Level::Success, "Agent finished");
@@ -737,6 +800,7 @@ impl App {
 
     fn fail_live(&mut self, error: &str) {
         if let Some(mut job) = self.live.job.take() {
+            self.set_live_outcome(BotOutcome::Error);
             job.task.abort();
             self.finish_job_usage(&mut job);
             if let Some(message) = self.messages.get_mut(job.message) {
@@ -756,6 +820,7 @@ impl App {
 
     pub fn cancel_live(&mut self) {
         if let Some(mut job) = self.live.job.take() {
+            self.set_live_outcome(BotOutcome::Cancelled);
             job.task.abort();
             self.finish_job_usage(&mut job);
             if let Some(message) = self.messages.get_mut(job.message) {
@@ -947,6 +1012,7 @@ impl App {
     }
     pub fn new_session(&mut self) {
         self.cancel_live();
+        self.set_active_bot_outcome(BotOutcome::Idle);
         self.live.history.clear();
         self.live.permissions.clear_session();
         self.live.session_id = uuid::Uuid::new_v4().to_string();
@@ -1027,6 +1093,7 @@ impl App {
                 self.attachment = None;
                 self.live.history = record.history;
                 self.messages = record.messages;
+                self.set_active_bot_outcome(BotOutcome::Idle);
                 self.rebuild_prompt_history();
                 self.config.model = record.model;
                 self.workspace = workspace;
@@ -1842,7 +1909,118 @@ mod tests {
             usage_pending: false,
             waiting_for_continuation: false,
         });
+        app.live.tab_id = Some(app.tabs[app.active_tab].id);
         (runtime, app, sender)
+    }
+    #[test]
+    fn tab_status_tracks_request_owner_across_switches_and_index_changes() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (_runtime, mut app, sender) = job_app(None, false);
+        let owner = app.tabs[0].id;
+        app.add_tab();
+        app.set_active_bot_outcome(BotOutcome::MockDone);
+        assert_eq!(app.tab_activity_label(0), Some("Thinking"));
+        assert_eq!(app.tab_activity_label(1), None);
+        app.set_bot_visible(false);
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        let rail = app.bot_toggle_area;
+        assert_eq!(
+            terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
+            "✓"
+        );
+        app.activate_tab(0);
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        assert_eq!(
+            terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
+            "⠋"
+        );
+        // Removing another tab changes indices, not ownership.
+        app.add_tab();
+        app.close_tab_now(1);
+        assert_eq!(app.tabs[0].id, owner);
+        sender.try_send(Event::Done(Vec::new())).unwrap();
+        app.poll_live();
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Done);
+        assert_eq!(app.tabs[app.active_tab].bot_outcome, BotOutcome::Idle);
+        app.activate_tab(0);
+        assert_eq!(app.tabs[app.active_tab].bot_outcome, BotOutcome::Done);
+        app.activate_tab(1);
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Idle);
+        app.activate_tab(0);
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Idle);
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        assert_eq!(
+            terminal.backend().buffer()[(rail.x + 1, rail.bottom() - 1)].symbol(),
+            "○"
+        );
+    }
+
+    #[test]
+    fn cancellation_and_failure_update_only_the_originating_tab() {
+        for cancel in [true, false] {
+            let (_runtime, mut app, sender) = job_app(None, false);
+            app.add_tab();
+            if cancel {
+                app.cancel_live();
+            } else {
+                sender
+                    .try_send(Event::Failed("fixture failure".into()))
+                    .unwrap();
+                app.poll_live();
+            }
+            assert_eq!(
+                app.tabs[0].bot_outcome,
+                if cancel {
+                    BotOutcome::Cancelled
+                } else {
+                    BotOutcome::Error
+                }
+            );
+            assert_eq!(app.tabs[1].bot_outcome, BotOutcome::Idle);
+            assert_eq!(app.tab_activity_label(1), None);
+        }
+    }
+
+    #[test]
+    fn live_proposal_cannot_apply_to_an_identical_different_tab() {
+        let snapshot = Attachment {
+            revision: 1,
+            range: 0..5,
+            text: "hello".into(),
+            label: "document".into(),
+        };
+        let (_runtime, mut app, sender) = job_app(Some(snapshot), false);
+        app.config.recovery = false;
+        app.document.insert("hello");
+        app.add_tab();
+        app.document.insert("hello");
+        sender.try_send(Event::Proposal("HELLO".into())).unwrap();
+        sender.try_send(Event::Done(Vec::new())).unwrap();
+        app.poll_live();
+        assert_eq!(app.document.text, "hello");
+        assert!(!app.document.is_temporary());
+        assert!(app.review.is_none());
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Error);
+        assert_eq!(app.tabs[1].bot_outcome, BotOutcome::Idle);
+        app.activate_tab(0);
+        assert_eq!(app.document.text, "hello");
+    }
+
+    #[test]
+    fn closing_request_owner_does_not_transfer_status_to_replacement_tab() {
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.close_tab_now(0);
+        assert_eq!(app.tab_activity_label(0), None);
+        sender.try_send(Event::Done(Vec::new())).unwrap();
+        app.poll_live();
+        assert_eq!(app.tabs[0].bot_outcome, BotOutcome::Idle);
     }
     #[test]
     fn response_model_footer_waits_for_completion_and_preserves_request_model() {
@@ -2069,6 +2247,20 @@ mod tests {
             } else {
                 assert_eq!(spinner_cell.fg, ratatui::style::Color::Rgb(255, 0, 0));
             }
+            let expanded_color = spinner_cell.fg;
+            app.set_bot_visible(false);
+            terminal
+                .draw(|frame| crate::ui::draw(frame, &mut app))
+                .unwrap();
+            assert!(app.busy());
+            assert_eq!(app.chat_area, ratatui::layout::Rect::default());
+            let area = app.bot_toggle_area;
+            let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(area.x + 1, area.y)].symbol(), "«");
+            let cell = &buffer[(area.x + 1, area.bottom() - 1)];
+            assert_eq!(cell.symbol(), spinner.to_string());
+            assert_eq!(cell.fg, expanded_color);
+            app.set_bot_visible(true);
         }
         sender.try_send(Event::Text("Answer".into())).unwrap();
         app.poll_live();
@@ -2100,6 +2292,58 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(!screen.contains("Preparing edit..."));
+    }
+
+    #[test]
+    fn collapsed_bot_outcomes_track_requests_not_unrelated_notifications() {
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.set_bot_visible(false);
+        sender.try_send(Event::Done(vec![])).unwrap();
+        app.poll_live();
+        assert_eq!(app.live.outcome, BotOutcome::Done);
+        app.notify(Level::Error, "Unrelated save error");
+        assert_eq!(app.live.outcome, BotOutcome::Done);
+        app.cancel_live();
+        assert_eq!(app.live.outcome, BotOutcome::Done);
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.set_bot_visible(false);
+        sender.try_send(Event::Failed("Failure".into())).unwrap();
+        app.poll_live();
+        assert_eq!(app.live.outcome, BotOutcome::Error);
+        let (_runtime, mut app, sender) = job_app(None, false);
+        app.set_bot_visible(false);
+        app.cancel_live();
+        assert_eq!(app.live.outcome, BotOutcome::Cancelled);
+        assert!(sender.try_send(Event::Text("late".into())).is_err());
+        app.new_session();
+        assert_eq!(app.live.outcome, BotOutcome::Idle);
+        assert!(!app.bot_visible);
+    }
+
+    #[test]
+    fn collapsed_bot_still_displays_questions_without_submitting_answers() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (_runtime, mut app, mut decision) = question_app(2);
+        app.set_bot_visible(false);
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app))
+            .unwrap();
+        assert!(app.live.question.is_some());
+        assert!(!app.question_buttons.is_empty());
+        assert!(app.busy());
+        assert!(matches!(
+            decision.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let area = app.bot_toggle_area;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(area.x + 1, area.y)].symbol(), "«");
+        assert_eq!(buffer[(area.x + 1, area.bottom() - 1)].fg, app.theme.yellow);
+        assert_eq!(
+            app.tab_activity_label(app.active_tab),
+            Some("Waiting for answers")
+        );
     }
 
     #[test]

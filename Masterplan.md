@@ -3,6 +3,8 @@
 ## Product decisions
 
 - Rust terminal application with multiple open UTF-8 documents represented as tabs.
+- Ctrl+W closes the current tab globally with dirty/pending-work confirmation;
+  closing the last tab leaves an unnamed document. Emacs Cut uses Ctrl+X.
 - Application, executable, release archive, and configuration/state directory name: `qued`.
 - Default theme: Catppuccin-inspired Mocha; contrasting daylight theme.
 - Preserve Markdown syntax in the editor; this is not a rich-text preview.
@@ -91,10 +93,37 @@ large-file performance, broader filesystem metadata preservation and live change
 Explorer, workspace commands, two themes, two editing profiles, custom editor
 bindings, and cheatsheet. The explorer is now a persistent launch-rooted left sidebar
 with keyboard/mouse toggle and resizing, open-file accents, Git status badges, and
-folder navigation. Agent, per-agent mode, model, sidebar visibility and width are
+lazy inline folder expansion, multi-selection and keyboard/mouse file management.
+The explorer module owns the visible tree, separate file clipboard, context menu,
+name/delete prompts and anchored filesystem operations. Recursive effects run on a
+worker thread, with the event loop polling completion and temporarily blocking input
+to protect open documents. Copy/move uses exclusive creation and copy-before-remove;
+dirty/review and active-agent guards protect editor state and successful moves rebase
+tab paths. Deletion is explicit, permanent and Cancel-default. Symlink copy/move,
+trash/filesystem undo and full metadata preservation remain future improvements.
+Both panes start visible. Files spans the full terminal height outside the vertical
+tabs/content/status layout. Top-corner «/» controls collapse panes to clickable
+three-column rails with one blank column on either side of the symbols, using
+the original pane background. The Files header simply says Files. The Bot rail
+ends with the editor/content region, above the full-width document status and
+messages, leaving these rows free of toggle buttons.
+Ctrl+Shift+B and `/bot` toggle Bot without losing prompt/history or cancelling
+generation. Each tab owns a stable UUID and typed in-run agent outcome; the single
+live request captures its originating tab UUID. Tab indicators and collapsed Bot's
+bottom indicator share rendering, with Bot showing only the current tab's status.
+Working uses the existing spinner/hue cycle; permission/question waits are yellow.
+Completion/failure/cancellation update the originating tab even after reindexing,
+and leaving a visited successfully completed tab acknowledges its badge by resetting
+it to Idle. Background completions keep Done until that tab is visited and left;
+running/error/cancelled states and the underlying response/review remain unchanged,
+and snapshot application also checks tab identity to reject cross-tab edits.
+Conversation/prompt and the one-request limit remain shared; per-tab conversations
+and concurrent agents are not part of this change. Hidden content releases editor
+space and clears stale hitboxes; overlays remain independent of visibility.
+Agent, per-agent mode, model, file sidebar visibility/width and bot visibility are
 remembered in private versioned UI state; YAML remains configuration/default state.
 Remaining: custom theme files, key-sequence support, comprehensive key validation,
-hot reload, richer configuration merging, lazy tree expansion and nested-repo refresh.
+hot reload, richer configuration merging and nested-repo refresh.
 
 Shift+Tab rotates the loaded agent list crossed with the central `AgentMode::ALL`
 order, visiting every mode before advancing agents. Custom agents join automatically;

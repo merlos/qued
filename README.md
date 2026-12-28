@@ -83,7 +83,7 @@ entering the UI. `qued --help` shows CLI options.
   While selecting, Up/Down extends to logical line boundaries.
   **Ctrl+B** bolds selected text; **Ctrl+K** italicizes it using Markdown markers.
 - **Tab** switches panes. **Ctrl+S** saves; **Ctrl+Q** exits safely.
-- **Ctrl+Tab / Ctrl+Shift+Tab** selects the next/previous document tab; **Ctrl+PageDown / Ctrl+PageUp** are portable fallbacks. **Alt+1–Alt+8** selects a numbered tab, **Alt+9** the last tab, and **Alt+0** the previously active tab. Click a tab title to select it, **×** to close it, or **+** to create a new unnamed tab. `/tab close [number]` provides a command fallback.
+- **Ctrl+Tab / Ctrl+Shift+Tab** selects the next/previous document tab; **Ctrl+PageDown / Ctrl+PageUp** are portable fallbacks. **Alt+1–Alt+8** selects a numbered tab, **Alt+9** the last tab, and **Alt+0** the previously active tab. **Ctrl+W** closes the current tab with confirmation when needed. Click a tab title to select it, **×** to close it, or **+** to create a new unnamed tab. `/tab close [number]` provides a command fallback.
 - In chat, **Enter** submits and **Ctrl+J** inserts a newline. Shift+Enter also
   works if your terminal reports it distinctly.
 - **Ctrl+A / Ctrl+E** move to line start/end. Without an editor selection,
@@ -96,8 +96,26 @@ entering the UI. `qued --help` shows CLI options.
 - **Shift+Tab** cycles agent/mode pairs from either pane, visiting Chat then Agent
   before advancing to the next agent. Additional agents join automatically;
   **Ctrl+G** cycles only the current agent's mode.
-- **Ctrl+\\** toggles the launch-directory file sidebar; **Ctrl+Shift+E** shows and focuses it; Tab also reaches it. `/files` shows it, and `/files refresh` refreshes folders/Git status.
+- Files is visible by default; later launches remember your hide/show choices.
+  **Ctrl+\\** toggles the launch-directory sidebar; **Ctrl+Shift+E** shows and focuses
+  it. `/files` shows it, and `/files refresh` refreshes folders/Git status.
+- Files spans the full terminal height. Click **`«`** at its top-right or **`»`**
+  at Bot's top-left to collapse a pane into a padded three-column rail; the reverse arrow
+  expands it. **Ctrl+Shift+B** or `/bot` toggles Bot, preserving its draft,
+  history, and running response. Each tab shows its own agent-status symbol;
+  collapsed Bot shows the current tab's status at the bottom of its rail, above
+  the full-width document status and messages. Arrow backgrounds match their panes.
+  Leaving a tab after viewing its completed response resets its Done badge to Idle.
+  Narrow terminals retain the stacked editor/Bot layout.
 - The sidebar has a mouse-resizable divider, open-file accent styling, and Git badges for added, modified, deleted, renamed, untracked, and unresolved files. Unsaved buffer state is not shown in the tree.
+- Expand folders inline with **Right**, collapse/select parent with **Left**, and
+  open files with **Enter** or double-click. Select multiple entries with
+  **Shift+arrows**, **Ctrl+Space**, **Ctrl+click**, or **Shift+click**.
+- With sidebar focus, **Ctrl+C/X/V** copies/cuts/pastes files, **Ctrl+D** duplicates,
+  **F2** renames, **Delete** asks before permanent deletion, **Ctrl+Shift+N** creates
+  a folder, and **F5** refreshes. **Right-click** or **Shift+F10** opens file actions,
+  including New File. See [file management](docs/user-guide.md#files) for safety
+  guards and limitations.
 - `/open "a file.md"` opens/creates a document.
 - `/save` or **Ctrl+S** opens a filename popup for an unnamed document. If a saved file changes on disk, save prompts for **Yes / No / Save as**; Enter or `y` overwrites, `n` or Escape cancels, and `s` chooses another filename;
   `/save "draft.md"` supplies the path directly.

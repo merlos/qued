@@ -13,6 +13,8 @@ library. Never imply mock responses are live AI or every provider is account-tes
 - `src/app.rs`: application state, actions, commands, context, embedded/default and custom agents, mock proposals.
 - `assets/agents/*.md`: built-in YAML-frontmatter Markdown agent definitions; `build.rs` embeds all files in filename/picker/rotation order. Numbered filenames preserve the built-in order.
 - `src/document.rs`: Unicode-aware document operations, history, safe file handling.
+- `src/explorer.rs`: lazy launch-rooted file tree, multi-selection, separate file clipboard,
+  keyboard/mouse actions and prompts, anchored background file management and tab-path updates.
 - `src/edits.rs`: bounded targeted batches and ordered complete-document chunks against immutable snapshots; explicit finalization, exact anchors, overlap/grapheme validation, local result construction.
 - `src/config.rs`: embedded defaults, YAML profiles, semantic theme colors.
 - `src/backend.rs`: genai streaming/tool loop, provider usage/timing, budgets, timeouts, sanitized errors.
@@ -65,6 +67,13 @@ they acquire real complexity; do not create empty placeholder hierarchies.
 - Chat mode is read-only. Agent mode may target the complete open document snapshot;
   current selections and pinned snapshots are important context, not edit boundaries.
 - Cancellation must discard generated proposals and prevent late events mutating a new session/document.
+- Tabs own stable UUIDs and in-run agent outcomes. The single live request captures
+  its originating tab UUID; completion/failure/cancellation update only that tab,
+  and edit application validates tab identity as well as snapshot revision/content.
+  Tab indicators and collapsed Bot show per-tab status, not shared notifications.
+  Leaving a visited successful completion acknowledges its tab badge as Idle,
+  without clearing chat/review or changing the request outcome. Background Done
+  remains until that tab is visited and left; running/error/cancelled are untouched.
 - Question drafts stay local/in-memory until submission; batches require explicit summary confirmation. Confirmed answers are context, never file/network permission. Cancellation/timeout must close the questionnaire and discard unfinished drafts.
 - Confirmed question/answer summaries belong before the ongoing agent message;
   rebase its job/selection indices on insertion so spinner, subsequent comments,

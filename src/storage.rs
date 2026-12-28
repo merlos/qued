@@ -47,6 +47,8 @@ pub struct UiState {
     pub sidebar_visible: Option<bool>,
     #[serde(default)]
     pub sidebar_width: Option<u16>,
+    #[serde(default)]
+    pub bot_visible: Option<bool>,
 }
 
 pub struct Store {

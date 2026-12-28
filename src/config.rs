@@ -393,7 +393,7 @@ impl Bindings {
                 ("ctrl+d", "delete"),
                 ("ctrl+h", "backspace"),
                 ("ctrl+space", "mark"),
-                ("ctrl+w", "cut"),
+                ("ctrl+x", "cut"),
                 ("alt+w", "copy"),
                 ("ctrl+y", "paste"),
                 ("ctrl+z", "undo"),
@@ -459,6 +459,9 @@ impl Bindings {
             }
             b.editor.extend(custom.editor);
         }
+        // Ctrl+W is global tab navigation, never an editor or prompt action.
+        b.editor.remove("ctrl+w");
+        b.editor.remove("ctrl+shift+b");
         Ok(b)
     }
 }
@@ -531,6 +534,26 @@ mod tests {
         let restored = Config::load().unwrap();
         assert_eq!(restored.agent, original.agent);
         assert_eq!(restored.agent_modes, original.agent_modes);
+    }
+
+    #[test]
+    fn ctrl_w_is_global_and_emacs_cut_uses_ctrl_x_even_with_legacy_override() {
+        let directory = config_dir().join("keybindings");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("emacs.yaml"),
+            "editor:\n  ctrl+w: cut\n  ctrl+shift+b: bold\n",
+        )
+        .unwrap();
+        for profile in ["vscode", "emacs"] {
+            let bindings = Bindings::load(profile).unwrap();
+            assert!(!bindings.editor.contains_key("ctrl+w"));
+            assert!(!bindings.editor.contains_key("ctrl+shift+b"));
+            assert_eq!(
+                bindings.editor.get("ctrl+x").map(String::as_str),
+                Some("cut")
+            );
+        }
     }
 
     #[test]
